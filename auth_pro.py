@@ -14,8 +14,13 @@ import os
 import secrets
 import threading
 import time
+import secrets
+import smtplib
+import ssl
+import urllib.parse
 import urllib.request
-from flask import Blueprint, jsonify, make_response, request
+from email.message import EmailMessage
+from flask import Blueprint, jsonify, make_response, redirect, request
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 USERS_FILE = os.path.join(BASE_DIR, "users.json")
@@ -50,6 +55,99 @@ PLAN_FEATURES = {
         "All VIP & Pro Features",
     ],
 }
+
+
+
+SMTP_HOST = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
+SMTP_PORT = int(os.getenv("SMTP_PORT", "465") or "465")
+SMTP_EMAIL = os.getenv("SMTP_EMAIL", "").strip()
+SMTP_APP_PASSWORD = os.getenv("SMTP_APP_PASSWORD", "").strip()
+
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+
+_otp_lock = threading.Lock()
+_otp_store = {}  # (email, purpose) -> {"code": "12345", "exp": ts, "tries": 0}
+
+
+def _smtp_ready():
+    return bool(SMTP_EMAIL and SMTP_APP_PASSWORD)
+
+
+def _google_ready():
+    return bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)
+
+
+def _issue_otp(email, purpose):
+    code = f"{secrets.randbelow(90000) + 10000}"
+    with _otp_lock:
+        _otp_store[(email, purpose)] = {
+            "code": code,
+            "exp": time.time() + 600,
+            "tries": 0,
+        }
+    return code
+
+
+def _verify_otp(email, purpose, code):
+    code = (code or "").strip()
+    if len(code) != 5 or not code.isdigit():
+        return False, "Please enter the 5-digit verification code."
+    with _otp_lock:
+        rec = _otp_store.get((email, purpose))
+        if not rec:
+            return False, "No active code found. Please request a new 5-digit code."
+        if time.time() > rec["exp"]:
+            _otp_store.pop((email, purpose), None)
+            return False, "Verification code expired. Please request a new code."
+        rec["tries"] += 1
+        if rec["tries"] > 5:
+            _otp_store.pop((email, purpose), None)
+            return False, "Too many wrong attempts. Please request a new code."
+        if not hmac.compare_digest(code, rec["code"]):
+            return False, "Incorrect 5-digit code. Please check your email."
+        _otp_store.pop((email, purpose), None)
+        return True, None
+
+
+def _send_otp_email(to_email, code, purpose):
+    if not _smtp_ready():
+        return False, "Email verification is not configured yet (set SMTP_EMAIL & SMTP_APP_PASSWORD)."
+    subj_map = {
+        "register": f"AKAMAI AI SIGNAL • Your 5-Digit Verification Code: {code}",
+        "login": f"AKAMAI AI SIGNAL • Your 5-Digit Login Code: {code}",
+        "reset": f"AKAMAI AI SIGNAL • Password Reset Code: {code}",
+    }
+    action_map = {
+        "register": "complete your account registration",
+        "login": "sign in to your trading desk",
+        "reset": "reset your password",
+    }
+    msg = EmailMessage()
+    msg["Subject"] = subj_map.get(purpose, f"AKAMAI AI SIGNAL • Code: {code}")
+    msg["From"] = f"AKAMAI AI SIGNAL <{SMTP_EMAIL}>"
+    msg["To"] = to_email
+    msg.set_content(
+        f"Your 5-digit verification code to {action_map.get(purpose, 'verify')} is: {code}\n"
+        f"This code expires in 10 minutes. Do not share it with anyone."
+    )
+    msg.add_alternative(
+        f"""<div style="font-family:Segoe UI,Arial,sans-serif;background:#070b14;color:#e6edf7;padding:24px;border-radius:12px;max-width:460px;">
+          <h2 style="margin:0 0 8px;color:#f5c451;">AKAMAI AI SIGNAL</h2>
+          <p style="margin:0 0 16px;color:#cbd5e1;">Use this 5-digit code to {action_map.get(purpose, 'verify your account')}:</p>
+          <div style="font-size:32px;font-weight:900;letter-spacing:10px;text-align:center;padding:16px;background:#0e1626;border:1px solid #38bdf8;border-radius:10px;color:#ffffff;">{code}</div>
+          <p style="margin:14px 0 0;font-size:12px;color:#94a3b8;">This code expires in 10 minutes. If you didn't request this, you can ignore this email.</p>
+        </div>""",
+        subtype="html",
+    )
+    try:
+        ctx = ssl.create_default_context()
+        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ctx, timeout=12) as srv:
+            srv.login(SMTP_EMAIL, SMTP_APP_PASSWORD)
+            srv.send_message(msg)
+        return True, None
+    except Exception as exc:
+        return False, f"Failed to send email code: {exc}"
 
 
 def _now_kh_str():
@@ -299,8 +397,9 @@ def create_auth_blueprint():
         email = (data.get("email") or "").strip().lower()
         password = data.get("password") or ""
         name = (data.get("name") or email.split("@")[0] or "Trader").strip()
+        otp = (data.get("otp") or "").strip()
 
-        if not email or "@" not in email:
+        if not email or "@" not in email or "." not in email.split("@")[-1]:
             return jsonify({"ok": False, "error": "Please enter a valid email address."}), 400
         if email == FOUNDER_EMAIL:
             return jsonify({"ok": False, "error": "Reserved Dev · Founder email."}), 400
@@ -311,11 +410,23 @@ def create_auth_blueprint():
         if email in users:
             return jsonify({"ok": False, "error": "Email already registered. Please sign in."}), 400
 
+        if not otp:
+            code = _issue_otp(email, "register")
+            sent, err = _send_otp_email(email, code, "register")
+            if not sent:
+                return jsonify({"ok": False, "error": err}), 400
+            return jsonify({"ok": True, "otp_required": True, "message": "5-digit verification code sent to your email."})
+
+        ok_otp, otp_err = _verify_otp(email, "register", otp)
+        if not ok_otp:
+            return jsonify({"ok": False, "error": otp_err}), 400
+
         users[email] = {
             "name": name,
             "pw": _hash_pw(password),
             "role": "user",
             "approved": False,  # Locked until Dev · Founder unlocks
+            "email_verified": True,
             "created_at": int(time.time()),
         }
         _save_users(users)
@@ -334,10 +445,21 @@ def create_auth_blueprint():
         data = request.get_json(silent=True) or {}
         email = (data.get("email") or "").strip().lower()
         password = data.get("password") or ""
+        otp = (data.get("otp") or "").strip()
         remember = bool(data.get("remember", True))
         ttl = (30 * 86400) if remember else 86400
 
         if email == FOUNDER_EMAIL and hmac.compare_digest(password, FOUNDER_PASSWORD):
+            if _smtp_ready() and not otp:
+                code = _issue_otp(email, "login")
+                sent, err = _send_otp_email(email, code, "login")
+                if not sent:
+                    return jsonify({"ok": False, "error": err}), 400
+                return jsonify({"ok": True, "otp_required": True, "message": "5-digit login code sent to your email."})
+            if _smtp_ready() and otp:
+                ok_otp, otp_err = _verify_otp(email, "login", otp)
+                if not ok_otp:
+                    return jsonify({"ok": False, "error": otp_err}), 400
             tok = _sign_token(FOUNDER_EMAIL, "Dev · Founder", "founder", int(time.time()) + ttl)
             resp = make_response(jsonify({
                 "ok": True,
@@ -351,6 +473,17 @@ def create_auth_blueprint():
         if not u or not _verify_pw(password, u.get("pw", "")):
             return jsonify({"ok": False, "error": "Invalid email or password."}), 401
 
+        if not otp:
+            code = _issue_otp(email, "login")
+            sent, err = _send_otp_email(email, code, "login")
+            if not sent:
+                return jsonify({"ok": False, "error": err}), 400
+            return jsonify({"ok": True, "otp_required": True, "message": "5-digit login code sent to your email."})
+
+        ok_otp, otp_err = _verify_otp(email, "login", otp)
+        if not ok_otp:
+            return jsonify({"ok": False, "error": otp_err}), 400
+
         role = u.get("role", "user")
         approved = bool(u.get("approved", False))
         plan = (u.get("plan") or ("pro" if approved else "free")).lower() if approved else "free"
@@ -360,6 +493,144 @@ def create_auth_blueprint():
             "user": {"email": email, "name": u["name"], "role": role, "approved": approved, "plan": plan, "requested_plan": (u.get("requested_plan") or "").lower()},
         }))
         resp.set_cookie("akamai_session", tok, max_age=ttl if remember else None, httponly=True, samesite="Lax")
+        return resp
+
+    @bp.route("/api/auth/forgot_password", methods=["POST"])
+    def api_auth_forgot_password():
+        data = request.get_json(silent=True) or {}
+        email = (data.get("email") or "").strip().lower()
+        if not email or "@" not in email:
+            return jsonify({"ok": False, "error": "Please enter your registered email address."}), 400
+        if email == FOUNDER_EMAIL:
+            return jsonify({"ok": False, "error": "Founder password is managed in server environment settings."}), 400
+        users = _load_users()
+        if email not in users:
+            return jsonify({"ok": False, "error": "No account found with this email."}), 404
+        code = _issue_otp(email, "reset")
+        sent, err = _send_otp_email(email, code, "reset")
+        if not sent:
+            return jsonify({"ok": False, "error": err}), 400
+        return jsonify({"ok": True, "message": "5-digit password reset code sent to your email."})
+
+    @bp.route("/api/auth/reset_password", methods=["POST"])
+    def api_auth_reset_password():
+        data = request.get_json(silent=True) or {}
+        email = (data.get("email") or "").strip().lower()
+        otp = (data.get("otp") or "").strip()
+        new_pw = data.get("new_password") or ""
+        if not email or "@" not in email:
+            return jsonify({"ok": False, "error": "Valid email required."}), 400
+        if len(new_pw) < 4:
+            return jsonify({"ok": False, "error": "New password must be at least 4 characters."}), 400
+        users = _load_users()
+        u = users.get(email)
+        if not u:
+            return jsonify({"ok": False, "error": "Account not found."}), 404
+        ok_otp, otp_err = _verify_otp(email, "reset", otp)
+        if not ok_otp:
+            return jsonify({"ok": False, "error": otp_err}), 400
+
+        u["pw"] = _hash_pw(new_pw)
+        u["email_verified"] = True
+        users[email] = u
+        _save_users(users)
+
+        role = u.get("role", "user")
+        approved = bool(u.get("approved", False))
+        plan = (u.get("plan") or ("pro" if approved else "free")).lower() if approved else "free"
+        tok = _sign_token(email, u.get("name", email.split("@")[0]), role, int(time.time()) + 30 * 86400)
+        resp = make_response(jsonify({
+            "ok": True,
+            "user": {"email": email, "name": u.get("name", email.split("@")[0]), "role": role, "approved": approved, "plan": plan},
+        }))
+        resp.set_cookie("akamai_session", tok, max_age=30 * 86400, httponly=True, samesite="Lax")
+        return resp
+
+    @bp.route("/api/auth/google/start")
+    def api_auth_google_start():
+        if not _google_ready():
+            if request.args.get("check") == "1":
+                return jsonify({"ok": False, "error": "Google OAuth is not configured yet (set GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET)."}), 400
+            return redirect("/?auth_err=google_not_configured")
+        if request.args.get("check") == "1":
+            return jsonify({"ok": True})
+        redirect_uri = os.getenv("GOOGLE_REDIRECT_URI", "").strip() or (request.url_root.rstrip("/") + "/api/auth/google/callback")
+        st_nonce = secrets.token_urlsafe(24)
+        st_sig = hmac.new(_get_secret(), st_nonce.encode("utf-8"), hashlib.sha256).hexdigest()
+        state_val = f"{st_nonce}.{st_sig}"
+        qs = urllib.parse.urlencode({
+            "client_id": GOOGLE_CLIENT_ID,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": "openid email profile",
+            "state": state_val,
+            "prompt": "select_account",
+        })
+        resp = make_response(redirect(f"https://accounts.google.com/o/oauth2/v2/auth?{qs}"))
+        resp.set_cookie("akamai_g_state", state_val, max_age=600, httponly=True, samesite="Lax")
+        return resp
+
+    @bp.route("/api/auth/google/callback")
+    def api_auth_google_callback():
+        if not _google_ready():
+            return redirect("/?auth_err=google_not_configured")
+        code = request.args.get("code") or ""
+        state_q = request.args.get("state") or ""
+        state_c = request.cookies.get("akamai_g_state") or ""
+        if not code or not state_q or not state_c or not hmac.compare_digest(state_q, state_c):
+            return redirect("/?auth_err=google_state_invalid")
+        redirect_uri = os.getenv("GOOGLE_REDIRECT_URI", "").strip() or (request.url_root.rstrip("/") + "/api/auth/google/callback")
+        try:
+            body = urllib.parse.urlencode({
+                "code": code,
+                "client_id": GOOGLE_CLIENT_ID,
+                "client_secret": GOOGLE_CLIENT_SECRET,
+                "redirect_uri": redirect_uri,
+                "grant_type": "authorization_code",
+            }).encode("utf-8")
+            req = urllib.request.Request("https://oauth2.googleapis.com/token", data=body, headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST")
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                tok_data = json.loads(resp.read().decode("utf-8"))
+            access_tok = tok_data.get("access_token")
+            if not access_tok:
+                return redirect("/?auth_err=google_token_failed")
+            uireq = urllib.request.Request("https://www.googleapis.com/oauth2/v3/userinfo", headers={"Authorization": f"Bearer {access_tok}"})
+            with urllib.request.urlopen(uireq, timeout=10) as uresp:
+                uinfo = json.loads(uresp.read().decode("utf-8"))
+            email = (uinfo.get("email") or "").strip().lower()
+            if not email or not uinfo.get("email_verified", True):
+                return redirect("/?auth_err=google_email_unverified")
+            name = (uinfo.get("name") or email.split("@")[0]).strip()
+        except Exception:
+            return redirect("/?auth_err=google_oauth_error")
+
+        if email == FOUNDER_EMAIL:
+            tok = _sign_token(FOUNDER_EMAIL, "Dev · Founder", "founder", int(time.time()) + 30 * 86400)
+        else:
+            users = _load_users()
+            u = users.get(email)
+            if not u:
+                u = {
+                    "name": name,
+                    "pw": _hash_pw(secrets.token_urlsafe(24)),
+                    "role": "user",
+                    "approved": False,
+                    "google_verified": True,
+                    "email_verified": True,
+                    "created_at": int(time.time()),
+                }
+            else:
+                u["google_verified"] = True
+                u["email_verified"] = True
+                if not u.get("name"):
+                    u["name"] = name
+            users[email] = u
+            _save_users(users)
+            tok = _sign_token(email, u.get("name", name), u.get("role", "user"), int(time.time()) + 30 * 86400)
+
+        resp = make_response(redirect("/"))
+        resp.delete_cookie("akamai_g_state")
+        resp.set_cookie("akamai_session", tok, max_age=30 * 86400, httponly=True, samesite="Lax")
         return resp
 
     @bp.route("/api/auth/logout", methods=["POST"])

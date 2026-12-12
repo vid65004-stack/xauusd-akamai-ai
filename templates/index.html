@@ -1925,38 +1925,104 @@
     }
     .auth-logout-btn:hover { color: #fca5a5; border-color: var(--red); }
 
+    @keyframes authFadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    @keyframes authPopIn {
+      0% { opacity: 0; transform: translateY(18px) scale(0.95); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes authSlideItem {
+      0% { opacity: 0; transform: translateY(8px); }
+      100% { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes authPulseDot {
+      0%, 100% { transform: scale(1); opacity: 1; box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55); }
+      50% { transform: scale(1.18); opacity: 0.85; box-shadow: 0 0 0 6px rgba(34, 197, 94, 0); }
+    }
+    @keyframes authGlowShift {
+      0%, 100% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+    }
     .auth-backdrop {
       position: fixed;
       inset: 0;
       z-index: 2000;
-      background: rgba(4, 7, 14, 0.84);
-      backdrop-filter: blur(8px);
+      background: radial-gradient(circle at 50% 35%, rgba(245, 196, 81, 0.08), rgba(4, 7, 14, 0.88) 65%);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
       display: none;
       align-items: center;
       justify-content: center;
       padding: 16px;
+      animation: authFadeIn 0.22s ease-out;
     }
     .auth-modal {
       position: relative;
       width: 100%;
-      max-width: 410px;
-      background: #0b101b;
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 26px 24px 22px;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+      max-width: 420px;
+      background: linear-gradient(165deg, rgba(16, 25, 44, 0.96) 0%, rgba(9, 14, 25, 0.98) 100%);
+      border: 1px solid rgba(245, 196, 81, 0.26);
+      border-radius: 20px;
+      padding: 28px 26px 24px;
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.78), 0 0 40px rgba(56, 189, 248, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+      animation: authPopIn 0.34s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .auth-modal::before {
+      content: "";
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 3px;
+      background: linear-gradient(90deg, #38bdf8, #f5c451, #22c55e, #38bdf8);
+      background-size: 200% 100%;
+      animation: authGlowShift 5s ease infinite;
+    }
+    .auth-brand-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 11px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.1);
+      border: 1px solid rgba(56, 189, 248, 0.24);
+      font-size: 0.68rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      color: #7dd3fc;
+      margin-bottom: 10px;
+      text-transform: uppercase;
+    }
+    .auth-brand-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #22c55e;
+      animation: authPulseDot 2s ease-in-out infinite;
     }
     .auth-close {
       position: absolute;
-      top: 14px;
-      right: 14px;
-      background: var(--panel-2);
+      top: 16px;
+      right: 16px;
+      background: rgba(30, 41, 59, 0.75);
       color: var(--muted);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 4px 9px;
-      font-size: 0.8rem;
+      border-radius: 10px;
+      width: 32px;
+      height: 32px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.85rem;
       cursor: pointer;
+      transition: transform 0.2s ease, background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+    }
+    .auth-close:hover {
+      color: #fff;
+      background: rgba(239, 68, 68, 0.18);
+      border-color: rgba(239, 68, 68, 0.5);
+      transform: rotate(90deg);
     }
     .auth-oauth-btn {
       width: 100%;
@@ -1964,28 +2030,43 @@
       align-items: center;
       justify-content: center;
       gap: 10px;
-      padding: 10px 14px;
-      border-radius: 10px;
+      padding: 11px 14px;
+      border-radius: 11px;
       font-weight: 700;
       font-size: 0.88rem;
       cursor: pointer;
       margin-bottom: 10px;
+      transition: transform 0.18s ease, box-shadow 0.2s ease, border-color 0.2s ease, filter 0.2s ease;
+      animation: authSlideItem 0.36s ease backwards;
     }
+    .auth-oauth-btn:hover { transform: translateY(-2px); }
+    .auth-oauth-btn:active { transform: translateY(0) scale(0.99); }
     .auth-google-btn {
-      background: #111827;
+      background: rgba(17, 24, 39, 0.9);
       color: #ffffff;
-      border: 1px solid var(--border);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      animation-delay: 0.05s;
+    }
+    .auth-google-btn:hover {
+      border-color: rgba(255, 255, 255, 0.45);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
     }
     .auth-tg-btn {
-      background: #38bdf8;
-      color: #06101e;
+      background: linear-gradient(135deg, #38bdf8 0%, #0284c7 100%);
+      color: #ffffff;
       border: 0;
+      box-shadow: 0 6px 18px rgba(56, 189, 248, 0.25);
+      animation-delay: 0.1s;
+    }
+    .auth-tg-btn:hover {
+      filter: brightness(1.08);
+      box-shadow: 0 10px 24px rgba(56, 189, 248, 0.38);
     }
     .auth-divider {
       display: flex;
       align-items: center;
       gap: 10px;
-      margin: 12px 0;
+      margin: 14px 0;
       font-size: 0.74rem;
       color: var(--muted);
     }
@@ -1993,32 +2074,126 @@
       content: "";
       flex: 1;
       height: 1px;
-      background: var(--border);
+      background: linear-gradient(90deg, transparent, var(--border), transparent);
     }
-    .auth-field { margin-bottom: 12px; }
-    .auth-field label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 5px; }
+    .auth-field {
+      margin-bottom: 12px;
+      animation: authSlideItem 0.38s ease backwards;
+      animation-delay: 0.14s;
+    }
+    .auth-field label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 5px; font-weight: 600; }
+    .auth-input-wrap { position: relative; }
     .auth-field input {
       width: 100%;
-      background: #0f172a;
+      background: rgba(15, 23, 42, 0.9);
       border: 1px solid var(--border);
       color: #ffffff;
-      padding: 10px 12px;
-      border-radius: 9px;
+      padding: 11px 13px;
+      border-radius: 10px;
       font-size: 0.9rem;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
     }
-    .auth-field input:focus { outline: none; border-color: var(--gold); }
+    .auth-field input:focus {
+      outline: none;
+      border-color: var(--gold);
+      background: rgba(15, 23, 42, 1);
+      box-shadow: 0 0 0 3px rgba(245, 196, 81, 0.15);
+    }
+    .auth-pw-toggle {
+      position: absolute;
+      right: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      background: transparent;
+      border: 0;
+      color: var(--muted);
+      cursor: pointer;
+      font-size: 0.8rem;
+      padding: 4px 6px;
+      border-radius: 6px;
+      transition: color 0.15s ease;
+    }
+    .auth-pw-toggle:hover { color: #fff; }
     .auth-submit {
+      position: relative;
+      overflow: hidden;
       width: 100%;
-      background: #ffffff;
+      background: linear-gradient(135deg, #f5c451 0%, #fde68a 50%, #f59e0b 100%);
+      background-size: 200% 100%;
       color: #06101e;
       border: 0;
-      border-radius: 10px;
-      padding: 11px;
+      border-radius: 11px;
+      padding: 12px;
       font-weight: 800;
-      font-size: 0.92rem;
+      font-size: 0.94rem;
       cursor: pointer;
       margin-top: 6px;
+      box-shadow: 0 8px 22px rgba(245, 196, 81, 0.28);
+      transition: transform 0.18s ease, box-shadow 0.2s ease, background-position 0.35s ease;
     }
+    .auth-submit::after {
+      content: "";
+      position: absolute;
+      top: 0; left: -120%;
+      width: 60%; height: 100%;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+      transform: skewX(-22deg);
+      transition: left 0.55s ease;
+    }
+    .auth-submit:hover {
+      transform: translateY(-2px);
+      background-position: 100% 0;
+      box-shadow: 0 12px 28px rgba(245, 196, 81, 0.4);
+    }
+    .auth-submit:hover::after { left: 140%; }
+    .auth-submit:active { transform: translateY(0) scale(0.99); }
+    .auth-info {
+      color: #34d399;
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid rgba(16, 185, 129, 0.25);
+      border-radius: 10px;
+      padding: 8px 11px;
+      font-size: 0.8rem;
+      margin-bottom: 10px;
+      display: none;
+    }
+    .auth-otp-wrap {
+      background: rgba(246, 196, 83, 0.06);
+      border: 1px solid rgba(246, 196, 83, 0.24);
+      border-radius: 14px;
+      padding: 12px 13px;
+      margin-bottom: 12px;
+      animation: authSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .auth-otp-input {
+      width: 100%;
+      box-sizing: border-box;
+      text-align: center;
+      font-size: 1.45rem !important;
+      font-weight: 800;
+      letter-spacing: 0.48em;
+      padding: 11px 12px !important;
+      color: #f6c453 !important;
+      background: rgba(8, 15, 28, 0.9) !important;
+      border: 1px solid rgba(246, 196, 83, 0.4) !important;
+      border-radius: 11px;
+      outline: none;
+    }
+    .auth-otp-input:focus {
+      border-color: #f6c453 !important;
+      box-shadow: 0 0 0 3px rgba(246, 196, 83, 0.18);
+    }
+    .auth-link-btn {
+      background: none;
+      border: none;
+      color: #f6c453;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 0;
+      text-decoration: none;
+    }
+    .auth-link-btn:hover { text-decoration: underline; }
     .auth-err {
       color: #fca5a5;
       font-size: 0.8rem;
@@ -4316,14 +4491,17 @@
   <div id="authBackdrop" class="auth-backdrop">
     <div class="auth-modal">
       <button id="authCloseBtn" class="auth-close" type="button">✕</button>
-      <h2 id="authTitle" style="margin:0 0 4px;font-size:1.35rem;color:#fff;">Welcome back</h2>
-      <div id="authSub" style="font-size:0.84rem;color:var(--muted);margin-bottom:16px;">Sign in to access your trading desk.</div>
+      <div class="auth-brand-pill"><span class="auth-brand-dot"></span> AKAMAI AI • SECURE DESK</div>
+      <h2 id="authTitle" style="margin:0 0 4px;font-size:1.42rem;font-weight:800;color:#fff;letter-spacing:-0.01em;">Welcome back</h2>
+      <div id="authSub" style="font-size:0.84rem;color:var(--muted);margin-bottom:18px;">Sign in to access your trading desk.</div>
 
       <button id="authGoogleBtn" type="button" class="auth-oauth-btn auth-google-btn">
-        <span style="color:#ef4444;font-weight:900;">G</span> Continue with Google
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.8-5.4 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.8 3.3 14.6 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12s4.3 9.6 9.6 9.6c5.5 0 9.2-3.9 9.2-9.4 0-.6-.1-1.1-.2-1.6H12z"/></svg>
+        Continue with Google
       </button>
       <button id="authTgBtn" type="button" class="auth-oauth-btn auth-tg-btn">
-        <span>✈</span> Log in with Telegram
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z"/></svg>
+        Log in with Telegram
       </button>
 
       <div class="auth-divider">or continue with email</div>
@@ -4336,17 +4514,42 @@
         <label for="authEmail">Email</label>
         <input id="authEmail" type="email" placeholder="you@example.com" />
       </div>
-      <div class="auth-field">
+      <div id="authPasswordWrap" class="auth-field">
         <label for="authPassword">Password</label>
-        <input id="authPassword" type="password" placeholder="••••••••" />
+        <div class="auth-input-wrap">
+          <input id="authPassword" type="password" placeholder="••••••••" style="padding-right:42px;" />
+          <button type="button" class="auth-pw-toggle" onclick="const p=document.getElementById('authPassword');const s=p.type==='password';p.type=s?'text':'password';this.textContent=s?'🙈':'👁';" aria-label="Toggle password visibility">👁</button>
+        </div>
       </div>
 
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:0.78rem;color:var(--muted);">
+      <div id="authOtpWrap" class="auth-otp-wrap" style="display:none;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+          <label for="authOtp" style="margin:0;font-size:0.78rem;font-weight:700;color:#f6c453;">5-Digit Verification Code</label>
+          <button id="authOtpBack" type="button" class="auth-link-btn" style="color:var(--muted);">← Change email</button>
+        </div>
+        <div id="authOtpHint" style="font-size:0.76rem;color:var(--muted);margin-bottom:8px;">Enter the 5-digit code sent to your email.</div>
+        <input id="authOtp" type="text" inputmode="numeric" maxlength="5" autocomplete="one-time-code" placeholder="•••••" class="auth-otp-input" />
+        <div style="display:flex;justify-content:flex-end;margin-top:8px;">
+          <button id="authResendOtp" type="button" class="auth-link-btn">Resend 5-digit code</button>
+        </div>
+      </div>
+
+      <div id="authNewPwWrap" class="auth-field" style="display:none;">
+        <label for="authNewPassword">New Password</label>
+        <div class="auth-input-wrap">
+          <input id="authNewPassword" type="password" placeholder="Enter new password" style="padding-right:42px;" />
+          <button type="button" class="auth-pw-toggle" onclick="const p=document.getElementById('authNewPassword');const s=p.type==='password';p.type=s?'text':'password';this.textContent=s?'🙈':'👁';" aria-label="Toggle new password visibility">👁</button>
+        </div>
+      </div>
+
+      <div id="authRememberRow" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:0.78rem;color:var(--muted);">
         <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
           <input id="authRemember" type="checkbox" checked style="width:auto;flex:none;" /> Remember me
         </label>
+        <button id="authForgotLink" type="button" class="auth-link-btn">Forgot password?</button>
       </div>
 
+      <div id="authInfo" class="auth-info"></div>
       <div id="authErr" class="auth-err"></div>
       <button id="authSubmitBtn" type="button" class="auth-submit">Sign in</button>
 
@@ -4366,20 +4569,63 @@
     const authBtnWrap = document.createElement("div");
     topActions.appendChild(authBtnWrap);
 
-    let isRegister = false;
+    let authMode = "login"; // "login" | "register" | "forgot"
+    let authStep = 1; // 1 = email/pw, 2 = 5-digit OTP verification
     let currentUser = null;
 
+    function setAuthMsg(errText = "", infoText = "") {
+      const errEl = document.getElementById("authErr");
+      const infoEl = document.getElementById("authInfo");
+      if (errEl) errEl.textContent = errText || "";
+      if (infoEl) {
+        infoEl.textContent = infoText || "";
+        infoEl.style.display = infoText ? "block" : "none";
+      }
+    }
+
+    function syncModalUI() {
+      const isReg = authMode === "register";
+      const isForgot = authMode === "forgot";
+      const isOtpStep = authStep === 2;
+
+      document.getElementById("authTitle").textContent = isForgot
+        ? "Reset Password"
+        : (isReg ? "Create an account" : "Welcome back");
+      document.getElementById("authSub").textContent = isForgot
+        ? (isOtpStep ? "Enter the 5-digit code from your email and choose a new password." : "Enter your registered email to receive a 5-digit reset code.")
+        : (isReg
+            ? (isOtpStep ? "Enter the 5-digit verification code sent to your email." : "Create your free AKAMAI AI SIGNAL account.")
+            : (isOtpStep ? "Enter the 5-digit login code sent to your email." : "Sign in to access your trading desk."));
+
+      document.getElementById("authNameWrap").style.display = (isReg && !isOtpStep) ? "block" : "none";
+      document.getElementById("authPasswordWrap").style.display = (!isForgot && !isOtpStep) ? "block" : "none";
+      document.getElementById("authRememberRow").style.display = (!isForgot && !isOtpStep) ? "flex" : "none";
+      document.getElementById("authForgotLink").style.display = (!isReg && !isForgot && !isOtpStep) ? "inline-block" : "none";
+      document.getElementById("authOtpWrap").style.display = isOtpStep ? "block" : "none";
+      document.getElementById("authNewPwWrap").style.display = (isForgot && isOtpStep) ? "block" : "none";
+
+      if (isForgot) {
+        document.getElementById("authSubmitBtn").textContent = isOtpStep ? "Reset Password & Sign in" : "Send 5-Digit Reset Code";
+        document.getElementById("authTogglePrompt").textContent = "Remember your password?";
+        document.getElementById("authToggleMode").textContent = "Back to Sign in";
+      } else if (isReg) {
+        document.getElementById("authSubmitBtn").textContent = isOtpStep ? "Verify Code & Create Account" : "Send 5-Digit Code";
+        document.getElementById("authTogglePrompt").textContent = "Already have an account?";
+        document.getElementById("authToggleMode").textContent = "Sign in";
+      } else {
+        document.getElementById("authSubmitBtn").textContent = isOtpStep ? "Verify Code & Sign in" : "Sign in";
+        document.getElementById("authTogglePrompt").textContent = "New here?";
+        document.getElementById("authToggleMode").textContent = "Create an account";
+      }
+    }
+
     function openModal(regMode = false) {
-      isRegister = regMode;
-      document.getElementById("authTitle").textContent = isRegister ? "Create an account" : "Welcome back";
-      document.getElementById("authSub").textContent = isRegister
-        ? "Create your free AKAMAI AI SIGNAL account."
-        : "Sign in to access your trading desk.";
-      document.getElementById("authNameWrap").style.display = isRegister ? "block" : "none";
-      document.getElementById("authSubmitBtn").textContent = isRegister ? "Create account" : "Sign in";
-      document.getElementById("authTogglePrompt").textContent = isRegister ? "Already have an account?" : "New here?";
-      document.getElementById("authToggleMode").textContent = isRegister ? "Sign in" : "Create an account";
-      document.getElementById("authErr").textContent = "";
+      authMode = regMode ? "register" : "login";
+      authStep = 1;
+      document.getElementById("authOtp").value = "";
+      document.getElementById("authNewPassword").value = "";
+      setAuthMsg("", "");
+      syncModalUI();
       backdrop.style.display = "flex";
     }
 
@@ -4503,45 +4749,136 @@
     backdrop.addEventListener("click", (e) => { if (e.target === backdrop) closeModal(); });
     document.getElementById("authToggleMode").addEventListener("click", (e) => {
       e.preventDefault();
-      openModal(!isRegister);
+      if (authMode === "forgot") openModal(false);
+      else openModal(authMode !== "register");
     });
 
-    document.getElementById("authGoogleBtn").addEventListener("click", () => {
-      document.getElementById("authErr").textContent = "Google OAuth requires a public HTTPS domain — please sign in or create an account with Email below.";
-    });
-    document.getElementById("authTgBtn").addEventListener("click", () => {
-      document.getElementById("authErr").textContent = "Telegram Login widget requires a public domain — please sign in or create an account with Email below.";
+    document.getElementById("authForgotLink").addEventListener("click", () => {
+      authMode = "forgot";
+      authStep = 1;
+      document.getElementById("authOtp").value = "";
+      document.getElementById("authNewPassword").value = "";
+      setAuthMsg("", "");
+      syncModalUI();
     });
 
-    document.getElementById("authSubmitBtn").addEventListener("click", async () => {
+    document.getElementById("authOtpBack").addEventListener("click", () => {
+      authStep = 1;
+      document.getElementById("authOtp").value = "";
+      setAuthMsg("", "");
+      syncModalUI();
+    });
+
+    document.getElementById("authOtp").addEventListener("input", function () {
+      this.value = this.value.replace(/\D/g, "").slice(0, 5);
+    });
+
+    async function runAuthSubmit(forceResend = false) {
       const email = document.getElementById("authEmail").value.trim();
       const password = document.getElementById("authPassword").value;
       const name = document.getElementById("authName").value.trim();
       const remember = document.getElementById("authRemember").checked;
-      const errEl = document.getElementById("authErr");
-      errEl.textContent = "";
+      const otp = forceResend ? "" : document.getElementById("authOtp").value.trim();
+      const newPassword = document.getElementById("authNewPassword").value;
+      const btn = document.getElementById("authSubmitBtn");
 
-      const endpoint = isRegister ? "/api/auth/register" : "/api/auth/login";
+      setAuthMsg("", "");
+      if (authStep === 2 && !forceResend && otp.length !== 5) {
+        setAuthMsg("Please enter the 5-digit code from your email.", "");
+        return;
+      }
+
+      btn.disabled = true;
+      const prevBtnText = btn.textContent;
+      btn.textContent = "Please wait...";
+
       try {
+        let endpoint = "/api/auth/login";
+        let payload = { email, password, name, remember, otp };
+        if (authMode === "register") {
+          endpoint = "/api/auth/register";
+        } else if (authMode === "forgot") {
+          if (authStep === 1 || forceResend) {
+            endpoint = "/api/auth/forgot_password";
+            payload = { email };
+          } else {
+            endpoint = "/api/auth/reset_password";
+            payload = { email, otp, new_password: newPassword };
+          }
+        }
+
         const resp = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email, password, name, remember }),
+          body: JSON.stringify(payload),
         });
         const data = await resp.json();
         if (!data.ok) {
-          errEl.textContent = data.error || "Authentication failed.";
+          setAuthMsg(data.error || "Authentication failed.", "");
           return;
         }
+
+        if (data.otp_required || (authMode === "forgot" && (authStep === 1 || forceResend))) {
+          authStep = 2;
+          document.getElementById("authOtp").value = "";
+          document.getElementById("authOtpHint").textContent = `5-digit code sent to ${email}. Check Inbox or Spam.`;
+          syncModalUI();
+          setAuthMsg("", data.message || "5-digit verification code sent to your email.");
+          setTimeout(() => document.getElementById("authOtp").focus(), 60);
+          return;
+        }
+
         currentUser = data.user;
         if (window.__akamaiRefreshTradersProof) window.__akamaiRefreshTradersProof();
         closeModal();
         renderAuthNav();
         applyLockState(Boolean(currentUser && currentUser.approved));
       } catch (e) {
-        errEl.textContent = "Server error — check if app.py is running.";
+        setAuthMsg("Server error — please try again.", "");
+      } finally {
+        btn.disabled = false;
+        if (btn.textContent === "Please wait...") btn.textContent = prevBtnText;
+      }
+    }
+
+    document.getElementById("authResendOtp").addEventListener("click", () => runAuthSubmit(true));
+    document.getElementById("authSubmitBtn").addEventListener("click", () => runAuthSubmit(false));
+
+    document.getElementById("authGoogleBtn").addEventListener("click", async () => {
+      setAuthMsg("", "");
+      try {
+        const r = await fetch("/api/auth/google/start?check=1", { cache: "no-store" });
+        const d = await r.json();
+        if (d.ok) {
+          window.location.href = "/api/auth/google/start";
+        } else {
+          setAuthMsg(d.error || "Google OAuth is not configured yet.", "");
+        }
+      } catch (e) {
+        setAuthMsg("Could not start Google Sign-In.", "");
       }
     });
+
+    document.getElementById("authTgBtn").addEventListener("click", () => {
+      setAuthMsg("Telegram Login widget requires a public domain — please use Continue with Google or Email below.", "");
+    });
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const authErrParam = urlParams.get("auth_err");
+    if (authErrParam) {
+      const errMap = {
+        google_not_configured: "Google OAuth is not configured on the server yet.",
+        google_denied: "Google sign-in was cancelled.",
+        google_state: "Google sign-in session expired. Please try again.",
+        google_token: "Could not verify Google login token.",
+        google_email: "Your Google account email is not verified.",
+      };
+      openModal(false);
+      setAuthMsg(errMap[authErrParam] || "Google sign-in failed. Please try again.", "");
+      urlParams.delete("auth_err");
+      const cleanQs = urlParams.toString();
+      window.history.replaceState({}, "", window.location.pathname + (cleanQs ? "?" + cleanQs : "") + window.location.hash);
+    }
 
     checkAuth();
   })();
