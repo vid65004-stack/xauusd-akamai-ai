@@ -16,6 +16,7 @@ import urllib.request
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 VAULT_JSON = os.path.join(BASE_DIR, "members_unlock.json")
 VAULT_CSV = os.path.join(BASE_DIR, "members_unlock.csv")
+VAULT_TXT = os.path.join(BASE_DIR, "members_unlock.txt")
 TZ_KH = datetime.timezone(datetime.timedelta(hours=7))
 _vault_lock = threading.Lock()
 
@@ -66,6 +67,29 @@ def _save_vault(vault):
                 if isinstance(feats, list):
                     out["unlocked_features"] = " | ".join(feats)
                 writer.writerow({k: out.get(k, "") for k in CSV_FIELDS})
+    except Exception:
+        pass
+    try:
+        blocks = []
+        for idx, row in enumerate(vault.values(), 1):
+            status_s = "UNLOCKED" if row.get("approved") else "LOCKED (Pending)"
+            feats = row.get("unlocked_features") or []
+            feat_s = ", ".join(feats) if isinstance(feats, list) and feats else "None"
+            blocks.append(
+                f"👤 USER #{idx} — {status_s}\n"
+                f"━━━━━━━━━━━━━━━\n"
+                f"• Method:   {str(row.get('login_method', 'email')).upper()}\n"
+                f"• Name:     {row.get('name') or '—'}\n"
+                f"• Email:    {row.get('email') or '—'}\n"
+                f"• Telegram: {row.get('tg_username') or '—'}\n"
+                f"• Phone:    {row.get('tg_phone') or '—'}\n"
+                f"• Plan:     {str(row.get('plan') or 'free').upper()}\n"
+                f"• Features: {feat_s}\n"
+                f"• Time:     {row.get('created_at') or '—'}\n"
+                f"━━━━━━━━━━━━━━━"
+            )
+        with open(VAULT_TXT, "w", encoding="utf-8") as f:
+            f.write("\n\n".join(blocks) + ("\n" if blocks else ""))
     except Exception:
         pass
 
@@ -125,15 +149,15 @@ def sync_member(
 
 def _notify_new_member_async(rec, bot_token, founder_chat_id):
     msg = (
-        f"ðŸ‘¤ <b>NEW USER REGISTERED</b>\n"
-        f"â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”\n"
-        f"â€¢ <b>Method:</b> {html.escape(rec.get('login_method', 'email').upper())}\n"
-        f"â€¢ <b>Name:</b> {html.escape(rec.get('name', 'â€”'))}\n"
-        f"â€¢ <b>Email:</b> <code>{html.escape(rec.get('email') or 'â€”')}</code>\n"
-        f"â€¢ <b>Telegram:</b> {html.escape(rec.get('tg_username') or 'â€”')}\n"
-        f"â€¢ <b>Phone:</b> <code>{html.escape(rec.get('tg_phone') or 'â€”')}</code>\n"
-        f"â€¢ <b>Time:</b> {html.escape(rec.get('created_at', ''))}\n"
-        f"â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”\n"
+        f"👤 <b>NEW USER REGISTERED</b>\n"
+        f"━━━━━━━━━━━━━━━\n"
+        f"• <b>Method:</b> {html.escape(rec.get('login_method', 'email').upper())}\n"
+        f"• <b>Name:</b> {html.escape(rec.get('name', '—'))}\n"
+        f"• <b>Email:</b> <code>{html.escape(rec.get('email') or '—')}</code>\n"
+        f"• <b>Telegram:</b> {html.escape(rec.get('tg_username') or '—')}\n"
+        f"• <b>Phone:</b> <code>{html.escape(rec.get('tg_phone') or '—')}</code>\n"
+        f"• <b>Time:</b> {html.escape(rec.get('created_at', ''))}\n"
+        f"━━━━━━━━━━━━━━━\n"
         f"<i>Saved to members_unlock.json &amp; members_unlock.csv</i>"
     )
 
