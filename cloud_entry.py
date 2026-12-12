@@ -210,15 +210,33 @@ def _boot_background():
 
         def _safe_scan_forever():
             import time as _t
+            from concurrent.futures import ThreadPoolExecutor
             _diag_info["scan_started"] = True
+            _crypto_first = ("BTC", "ETH", "SOL", "BNB", "XRP")
             while True:
                 try:
-                    _app_mod.scan_forever()
+                    _app_mod.refresh_news_if_needed()
+                except Exception as _ne:
+                    _diag_info["scan_errors"].append(f"news:{_ne}")
+                items = list(_app_mod.BROKER_SYMBOLS.items())
+                items.sort(key=lambda kv: (0 if kv[0] in _crypto_first else 1))
+
+                def _run_one(kv):
+                    sk, bsym = kv
+                    try:
+                        _app_mod.scan_symbol(sk, bsym, _app_mod.SYMBOL_CFGS[sk])
+                    except Exception as _exc:
+                        with _app_mod.lock:
+                            _app_mod.state["symbols"][sk]["error"] = str(_exc)
+
+                try:
+                    with ThreadPoolExecutor(max_workers=4) as _pool:
+                        list(_pool.map(_run_one, items))
                 except Exception as _se:
                     _diag_info["scan_errors"].append(str(_se))
-                    if len(_diag_info["scan_errors"]) > 10:
-                        _diag_info["scan_errors"] = _diag_info["scan_errors"][-10:]
-                    _t.sleep(3)
+                if len(_diag_info["scan_errors"]) > 10:
+                    _diag_info["scan_errors"] = _diag_info["scan_errors"][-10:]
+                _t.sleep(getattr(_app_mod, "SCAN_EVERY", 5))
 
         threading.Thread(target=_safe_scan_forever, daemon=True).start()
 

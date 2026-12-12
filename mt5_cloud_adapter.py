@@ -142,7 +142,7 @@ def _fetch_binance(base_sym, tf_label, count):
         url = f"{host}/api/v3/klines?symbol={pair}&interval={iv}&limit={lim}"
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=4) as resp:
+            with urllib.request.urlopen(req, timeout=2.5) as resp:
                 rows = json.loads(resp.read().decode("utf-8"))
             out = []
             for r in rows:
@@ -177,7 +177,7 @@ def _fetch_yahoo(base_sym, tf_label, count):
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?interval={iv}&range={rng}"
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=4) as resp:
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         res = (data.get("chart") or {}).get("result") or []
         if not res:
@@ -223,7 +223,7 @@ def _fetch_swissquote_tick(base_sym):
     url = f"https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/{b_ccy}/{q_ccy}"
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=4) as resp:
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         if isinstance(data, list) and data:
             profiles = data[0].get("spreadProfilePrices") or []
@@ -243,7 +243,7 @@ def _fetch_swissquote_tick(base_sym):
     if base_sym == "XAUUSD":
         try:
             req = urllib.request.Request("https://api.gold-api.com/price/XAU", headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=4) as resp:
+            with urllib.request.urlopen(req, timeout=2.5) as resp:
                 gd = json.loads(resp.read().decode("utf-8"))
             px = float(gd.get("price") or 0)
             if px > 100:
@@ -319,7 +319,7 @@ def copy_rates_from_pos(symbol, timeframe, start_pos=0, count=100):
             arr = cached[1]
             return _RatesArray(arr._rows[-int(count):])
         fail_ts = _fail_cache.get(key)
-        if fail_ts and (now - fail_ts) < 30.0:
+        if fail_ts and (now - fail_ts) < 60.0:
             if cached:
                 return _RatesArray(cached[1]._rows[-int(count):])
             return None
