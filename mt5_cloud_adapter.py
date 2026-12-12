@@ -393,11 +393,11 @@ def copy_rates_from_pos(symbol, timeframe, start_pos=0, count=100):
     now = time.time()
     with _cache_lock:
         cached = _rates_cache.get(key)
-        if cached and (now - cached[0]) < 15.0 and len(cached[1]) >= min(count, 30):
+        if cached and (now - cached[0]) < 25.0 and len(cached[1]) >= min(count, 30):
             arr = cached[1]
             return _RatesArray(arr._rows[-int(count):])
         fail_ts = _fail_cache.get(key)
-        if fail_ts and (now - fail_ts) < 60.0:
+        if fail_ts and (now - fail_ts) < 120.0:
             if cached:
                 return _RatesArray(cached[1]._rows[-int(count):])
             return None

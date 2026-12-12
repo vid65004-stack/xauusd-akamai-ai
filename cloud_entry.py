@@ -170,83 +170,39 @@ def _boot_background():
             start_daily_journal_pro(_app_mod.state, _app_mod.lock)
         except Exception:
             pass
-        import MetaTrader5 as _mt5_chk
-        if getattr(_mt5_chk, "__name__", "") == "mt5_cloud_adapter" and hasattr(_mt5_chk, "warm_symbols_parallel"):
-            def _cloud_warmer():
-                import time as _t
-                _diag_info["warmer_started"] = True
-                while True:
-                    try:
-                        _mt5_chk.warm_symbols_parallel(list(_app_mod.BROKER_SYMBOLS.values()), max_workers=6)
-                        _diag_info["warmer_rounds"] += 1
-                    except Exception:
-                        pass
-                    _t.sleep(10)
-
-            threading.Thread(target=_cloud_warmer, daemon=True).start()
-
-        if not getattr(_app_mod.scan_symbol, "_diag_wrapped", False):
-            _orig_scan_sym = _app_mod.scan_symbol
-            _orig_ref_news = _app_mod.refresh_news_if_needed
-
-            def _traced_news(*a, **kw):
-                _diag_info["scan_stage"] = "refresh_news"
-                try:
-                    return _orig_ref_news(*a, **kw)
-                finally:
-                    _diag_info["scan_stage"] = "after_news"
-
-            def _traced_scan_sym(sym_key, broker_sym, sym_cfg):
-                _diag_info["scan_stage"] = f"scan:{sym_key}"
-                try:
-                    return _orig_scan_sym(sym_key, broker_sym, sym_cfg)
-                finally:
-                    _diag_info["scan_rounds"] += 1
-                    _diag_info["scan_stage"] = f"done:{sym_key}"
-
-            _traced_scan_sym._diag_wrapped = True
-            _app_mod.refresh_news_if_needed = _traced_news
-            _app_mod.scan_symbol = _traced_scan_sym
-
         def _news_bg():
             import time as _t
+            _t.sleep(5)
             while True:
                 try:
                     _app_mod.refresh_news_if_needed()
                 except Exception as _ne:
                     _diag_info["scan_errors"].append(f"news:{_ne}")
-                _t.sleep(60)
+                _t.sleep(120)
 
         threading.Thread(target=_news_bg, daemon=True).start()
 
         def _safe_scan_forever():
             import time as _t
-            from concurrent.futures import ThreadPoolExecutor
             _diag_info["scan_started"] = True
             _crypto_first = ("BTC", "ETH", "SOL", "BNB", "XRP")
             while True:
                 items = list(_app_mod.BROKER_SYMBOLS.items())
                 items.sort(key=lambda kv: (0 if kv[0] in _crypto_first else 1))
-
-                def _run_one(kv):
-                    sk, bsym = kv
+                for sk, bsym in items:
+                    _diag_info["scan_stage"] = f"scan:{sk}"
                     try:
                         _app_mod.scan_symbol(sk, bsym, _app_mod.SYMBOL_CFGS[sk])
+                        _diag_info["scan_rounds"] += 1
                     except Exception as _exc:
                         with _app_mod.lock:
                             _app_mod.state["symbols"][sk]["error"] = str(_exc)
-
-                try:
-                    with ThreadPoolExecutor(max_workers=4) as _pool:
-                        list(_pool.map(_run_one, items))
-                except Exception as _se:
-                    _diag_info["scan_errors"].append(str(_se))
-                if len(_diag_info["scan_errors"]) > 10:
-                    _diag_info["scan_errors"] = _diag_info["scan_errors"][-10:]
-                _t.sleep(getattr(_app_mod, "SCAN_EVERY", 5))
+                    _diag_info["scan_stage"] = f"done:{sk}"
+                    _t.sleep(0.3)
+                _diag_info["scan_stage"] = "sleep"
+                _t.sleep(8)
 
         threading.Thread(target=_safe_scan_forever, daemon=True).start()
-
 
 _boot_background()
 app = _app_mod.app
