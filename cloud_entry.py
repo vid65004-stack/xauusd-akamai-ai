@@ -57,8 +57,9 @@ import app as _app_mod
 if "__main__" not in sys.modules or not hasattr(sys.modules["__main__"], "send_telegram_text"):
     sys.modules["__main__"] = _app_mod
 
-_started = False
+_started_pid = None
 _start_lock = threading.Lock()
+_diag_info = {"boot_pid": None, "scan_started": False, "warmer_started": False, "scan_errors": []}
 
 
 def _register_all_12_symbols():
@@ -120,11 +121,13 @@ def _register_all_12_symbols():
 
 
 def _boot_background():
-    global _started
+    global _started_pid
+    cur_pid = os.getpid()
     with _start_lock:
-        if _started:
+        if _started_pid == cur_pid:
             return
-        _started = True
+        _started_pid = cur_pid
+        _diag_info["boot_pid"] = cur_pid
         try:
             _app_mod.load_news_cache()
         except Exception:
@@ -166,26 +169,62 @@ def _boot_background():
             pass
         import MetaTrader5 as _mt5_chk
         if getattr(_mt5_chk, "__name__", "") == "mt5_cloud_adapter" and hasattr(_mt5_chk, "warm_symbols_parallel"):
-            try:
-                _mt5_chk.warm_symbols_parallel(list(_app_mod.BROKER_SYMBOLS.values()), max_workers=6)
-            except Exception:
-                pass
-
             def _cloud_warmer():
                 import time as _t
+                _diag_info["warmer_started"] = True
                 while True:
-                    _t.sleep(10)
                     try:
                         _mt5_chk.warm_symbols_parallel(list(_app_mod.BROKER_SYMBOLS.values()), max_workers=6)
                     except Exception:
                         pass
+                    _t.sleep(10)
 
             threading.Thread(target=_cloud_warmer, daemon=True).start()
-        threading.Thread(target=_app_mod.scan_forever, daemon=True).start()
+
+        def _safe_scan_forever():
+            import time as _t
+            _diag_info["scan_started"] = True
+            while True:
+                try:
+                    _app_mod.scan_forever()
+                except Exception as _se:
+                    _diag_info["scan_errors"].append(str(_se))
+                    if len(_diag_info["scan_errors"]) > 10:
+                        _diag_info["scan_errors"] = _diag_info["scan_errors"][-10:]
+                    _t.sleep(3)
+
+        threading.Thread(target=_safe_scan_forever, daemon=True).start()
 
 
 _boot_background()
 app = _app_mod.app
+
+
+@app.before_request
+def _ensure_worker_booted():
+    if _started_pid != os.getpid():
+        _boot_background()
+
+
+@app.route("/api/cloud_diag")
+def _api_cloud_diag():
+    from flask import jsonify
+    import time as _t
+    now = _t.time()
+    syms = {}
+    with _app_mod.lock:
+        for k, v in _app_mod.state.get("symbols", {}).items():
+            syms[k] = {
+                "last_ok_age": None if v.get("last_ok") is None else round(now - v["last_ok"], 1),
+                "error": v.get("error"),
+                "price": v.get("price"),
+            }
+    return jsonify({
+        "cur_pid": os.getpid(),
+        "diag": _diag_info,
+        "broker_symbols": dict(_app_mod.BROKER_SYMBOLS),
+        "symbols": syms,
+    })
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
