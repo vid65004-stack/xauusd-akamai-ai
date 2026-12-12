@@ -3096,7 +3096,8 @@
 
     async function refreshState() {
       try {
-        const resp = await fetch("/api/state", { cache: "no-store" });
+        const activeSym = encodeURIComponent(window.__akamaiActiveChartSym || "XAUUSD");
+        const resp = await fetch(`/api/state?symbol=${activeSym}`, { cache: "no-store" });
         const data = await resp.json();
 
         const tgBtn = document.getElementById("testTgBtn");
@@ -3139,10 +3140,12 @@
         document.getElementById("ageVal").textContent = formatElapsed(data.age);
 
         if (data.live && data.price) {
+          const symU = (data.symbol || "XAUUSD").toUpperCase();
+          const pxDec = (symU === "EURUSD" || symU === "GBPUSD") ? 5 : (symU === "XRP" ? 4 : ((symU === "USDJPY" || symU === "XAGUSD") ? 3 : 2));
           const bid = data.price.bid;
           const ask = data.price.ask;
-          document.getElementById("bidVal").textContent = bid.toFixed(2);
-          document.getElementById("askVal").textContent = ask.toFixed(2);
+          document.getElementById("bidVal").textContent = bid.toFixed(pxDec);
+          document.getElementById("askVal").textContent = ask.toFixed(pxDec);
           document.getElementById("maSpread").textContent = (ask - bid).toFixed(2);
           if (watchLevel !== null && bid >= watchLevel - 0.05 && bid <= watchLevel + 0.05) {
             const msg = document.getElementById("watchMsg");
@@ -3456,6 +3459,7 @@
         curSym = SYMBOLS[Number(b.dataset.idx)] || SYMBOLS[0];
         window.__akamaiActiveChartSym = curSym.label;
         renderTV();
+        if (typeof refreshState === "function") refreshState();
         if (window.__refreshChartAnalyzerForSym) window.__refreshChartAnalyzerForSym(curSym.label);
       });
     });

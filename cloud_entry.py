@@ -61,6 +61,64 @@ _started = False
 _start_lock = threading.Lock()
 
 
+def _register_all_12_symbols():
+    from signal_engine import Settings
+    import MetaTrader5 as _mt5_now
+    all_cfgs = {
+        "XAUUSD": Settings(),
+        "XAGUSD": Settings(min_sl_dist=0.35, min_atr=0.01, max_atr=2.0, news_max_atr=4.0),
+        "USOIL": Settings(min_sl_dist=0.50, min_atr=0.02, max_atr=3.0, news_max_atr=6.0),
+        "NASDAQ": Settings(min_sl_dist=35.0, min_atr=1.0, max_atr=180.0, news_max_atr=350.0),
+        "EURUSD": Settings(min_sl_dist=0.0020, min_atr=0.00005, max_atr=0.01, news_max_atr=0.02),
+        "GBPUSD": Settings(min_sl_dist=0.0020, min_atr=0.00005, max_atr=0.01, news_max_atr=0.02),
+        "USDJPY": Settings(min_sl_dist=0.25, min_atr=0.005, max_atr=1.5, news_max_atr=3.0),
+        "BTC": Settings(min_sl_dist=250.0, min_atr=5.0, max_atr=1500.0, news_max_atr=3000.0),
+        "ETH": Settings(min_sl_dist=15.0, min_atr=0.4, max_atr=120.0, news_max_atr=240.0),
+        "SOL": Settings(min_sl_dist=1.20, min_atr=0.03, max_atr=12.0, news_max_atr=24.0),
+        "BNB": Settings(min_sl_dist=3.50, min_atr=0.10, max_atr=30.0, news_max_atr=60.0),
+        "XRP": Settings(min_sl_dist=0.015, min_atr=0.0003, max_atr=0.15, news_max_atr=0.30),
+    }
+    aliases = {
+        "XAGUSD": ["*XAG*", "*SILVER*"],
+        "USOIL": ["*USOIL*", "*WTI*", "*CL*"],
+        "NASDAQ": ["*NAS100*", "*USTEC*", "*NQ*", "*NASDAQ*"],
+        "EURUSD": ["*EURUSD*"],
+        "GBPUSD": ["*GBPUSD*"],
+        "USDJPY": ["*USDJPY*"],
+        "BTC": ["*BTCUSD*", "*BTC*"],
+        "ETH": ["*ETHUSD*", "*ETH*"],
+        "SOL": ["*SOLUSD*", "*SOL*"],
+        "BNB": ["*BNBUSD*", "*BNB*"],
+        "XRP": ["*XRPUSD*", "*XRP*"],
+    }
+    is_cloud = getattr(_mt5_now, "__name__", "") == "mt5_cloud_adapter"
+    for skey, cfg in all_cfgs.items():
+        if skey not in _app_mod.SYMBOL_CFGS:
+            _app_mod.SYMBOL_CFGS[skey] = cfg
+        with _app_mod.lock:
+            if skey not in _app_mod.state["symbols"]:
+                _app_mod.state["symbols"][skey] = _app_mod.empty_sym_state()
+        if skey in _app_mod.BROKER_SYMBOLS:
+            continue
+        if is_cloud:
+            _app_mod.BROKER_SYMBOLS[skey] = skey
+        else:
+            for pat in aliases.get(skey, [f"*{skey}*"]):
+                try:
+                    cands = [s.name for s in (_mt5_now.symbols_get(pat) or [])]
+                    cands.sort(key=len)
+                    picked = None
+                    for cname in cands:
+                        if _mt5_now.symbol_select(cname, True):
+                            picked = cname
+                            break
+                    if picked:
+                        _app_mod.BROKER_SYMBOLS[skey] = picked
+                        break
+                except Exception:
+                    pass
+
+
 def _boot_background():
     global _started
     with _start_lock:
@@ -84,7 +142,11 @@ def _boot_background():
             print(f"[Cloud Entry] find_broker_symbols warning: {_e}")
         if "XAUUSD" not in _app_mod.BROKER_SYMBOLS:
             _app_mod.BROKER_SYMBOLS["XAUUSD"] = "XAUUSD"
-        print(f"[Cloud Entry] Active symbols: {_app_mod.BROKER_SYMBOLS}")
+        try:
+            _register_all_12_symbols()
+        except Exception as _re:
+            print(f"[Cloud Entry] multi-symbol warning: {_re}")
+        print(f"[Cloud Entry] Active symbols ({len(_app_mod.BROKER_SYMBOLS)}): {_app_mod.BROKER_SYMBOLS}")
         try:
             from news_signal_pro import start_news_signal_pro
             start_news_signal_pro(
