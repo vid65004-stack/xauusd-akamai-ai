@@ -7414,6 +7414,112 @@
   </script>
   <script>
 
+    // === AKAMAI Logo Chime & Transition Swoosh (Web Audio) ===
+    function _getAkamaiFxCtx() {
+      try {
+        if (typeof _ensureVoiceCtx === "function") {
+          const c = _ensureVoiceCtx();
+          if (c) return c;
+        }
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        if (!window.__akamaiFxCtx) window.__akamaiFxCtx = new AC();
+        if (window.__akamaiFxCtx.state === "suspended") {
+          window.__akamaiFxCtx.resume().catch(() => {});
+        }
+        return window.__akamaiFxCtx;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function playAkamaiLogoChime() {
+      if (typeof soundEnabled !== "undefined" && !soundEnabled) return false;
+      const ctx = _getAkamaiFxCtx();
+      if (!ctx || ctx.state !== "running") return false;
+      try {
+        const now = ctx.currentTime;
+        // Soft airy swoosh
+        const bufSize = Math.floor(ctx.sampleRate * 0.45);
+        const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * 0.35;
+        const noise = ctx.createBufferSource();
+        noise.buffer = buf;
+        const filt = ctx.createBiquadFilter();
+        filt.type = "bandpass";
+        filt.frequency.setValueAtTime(320, now);
+        filt.frequency.exponentialRampToValueAtTime(1900, now + 0.32);
+        filt.Q.value = 1.6;
+        const nGain = ctx.createGain();
+        nGain.gain.setValueAtTime(0.001, now);
+        nGain.gain.linearRampToValueAtTime(0.09, now + 0.14);
+        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
+        noise.connect(filt);
+        filt.connect(nGain);
+        nGain.connect(ctx.destination);
+        noise.start(now);
+        noise.stop(now + 0.45);
+
+        // Warm futuristic gold-glass chord (C5, G5, B5, D6)
+        const notes = [523.25, 783.99, 987.77, 1174.66];
+        notes.forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          const t0 = now + idx * 0.065;
+          osc.type = idx % 2 === 0 ? "sine" : "triangle";
+          osc.frequency.setValueAtTime(freq, t0);
+          gain.gain.setValueAtTime(0.0001, t0);
+          gain.gain.linearRampToValueAtTime(0.065, t0 + 0.03);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.72);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t0);
+          osc.stop(t0 + 0.75);
+        });
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function playAkamaiWipeSwoosh() {
+      if (typeof soundEnabled !== "undefined" && !soundEnabled) return;
+      const ctx = _getAkamaiFxCtx();
+      if (!ctx) return;
+      if (ctx.state === "suspended") {
+        ctx.resume().then(() => playAkamaiWipeSwoosh()).catch(() => {});
+        return;
+      }
+      try {
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(340, now);
+        osc.frequency.exponentialRampToValueAtTime(880, now + 0.14);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.055, now + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.24);
+
+        const ping = ctx.createOscillator();
+        const pGain = ctx.createGain();
+        ping.type = "triangle";
+        ping.frequency.setValueAtTime(1046.5, now + 0.06);
+        pGain.gain.setValueAtTime(0.0001, now + 0.06);
+        pGain.gain.linearRampToValueAtTime(0.04, now + 0.085);
+        pGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+        ping.connect(pGain);
+        pGain.connect(ctx.destination);
+        ping.start(now + 0.06);
+        ping.stop(now + 0.30);
+      } catch (_) {}
+    }
+
     // === AKAMAI Splash Opening & Feature-Jump Transition (iOS PWA Safe) ===
     (function initAkamaiSplashAndFeatureWipe() {
       const splash = document.getElementById("akamaiSplashOverlay");
@@ -7422,13 +7528,15 @@
         splash.classList.remove("akamai-sp-phase2", "akamai-sp-phase3", "akamai-splash-wipe", "akamai-splash-done");
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
-            setTimeout(() => splash.classList.add("akamai-sp-phase2"), 180);
+            setTimeout(() => { splash.classList.add("akamai-sp-phase2"); playAkamaiLogoChime(); }, 180);
             setTimeout(() => splash.classList.add("akamai-sp-phase3"), 760);
             setTimeout(() => splash.classList.add("akamai-splash-wipe"), 1850);
             setTimeout(() => splash.classList.add("akamai-splash-done"), 2620);
           });
         });
         splash.addEventListener("pointerdown", () => {
+          _getAkamaiFxCtx();
+          playAkamaiLogoChime();
           splash.classList.add("akamai-splash-wipe");
           setTimeout(() => splash.classList.add("akamai-splash-done"), 680);
         }, { once: true, passive: true });
@@ -7472,6 +7580,7 @@
 
         requestAnimationFrame(() => {
           wipe.classList.add("akamai-fw-enter");
+          playAkamaiWipeSwoosh();
           wipeTimer1 = setTimeout(() => {
             wipe.classList.remove("akamai-fw-enter");
             wipe.classList.add("akamai-fw-exit");
