@@ -132,6 +132,84 @@ def _tf_to_str(tf):
     }.get(tf, "M5")
 
 
+
+_KRAKEN_MAP = {
+    "BTC": "XBTUSD",
+    "ETH": "ETHUSD",
+    "SOL": "SOLUSD",
+    "BNB": "BNBUSD",
+    "XRP": "XRPUSD",
+}
+
+_COINBASE_MAP = {
+    "BTC": "BTC-USD",
+    "ETH": "ETH-USD",
+    "SOL": "SOL-USD",
+    "XRP": "XRP-USD",
+}
+
+
+def _fetch_kraken(base_sym, tf_label, count):
+    pair = _KRAKEN_MAP.get(base_sym)
+    if not pair:
+        return None
+    iv = {"M1": 1, "M5": 5, "M15": 15, "M30": 30, "H1": 60, "H4": 240}.get(tf_label, 5)
+    url = f"https://api.kraken.com/0/public/OHLC?pair={pair}&interval={iv}"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        if data.get("error"):
+            return None
+        res = data.get("result") or {}
+        rows = None
+        for k, v in res.items():
+            if k != "last" and isinstance(v, list):
+                rows = v
+                break
+        if not rows:
+            return None
+        out = [{
+            "time": int(r[0]),
+            "open": float(r[1]),
+            "high": float(r[2]),
+            "low": float(r[3]),
+            "close": float(r[4]),
+            "tick_volume": float(r[6]),
+        } for r in rows[-int(count):]]
+        return out if out else None
+    except Exception:
+        return None
+
+
+def _fetch_coinbase(base_sym, tf_label, count):
+    pair = _COINBASE_MAP.get(base_sym)
+    if not pair:
+        return None
+    gran = {"M1": 60, "M5": 300, "M15": 900, "H1": 3600}.get(tf_label)
+    if not gran:
+        return None
+    url = f"https://api.exchange.coinbase.com/products/{pair}/candles?granularity={gran}"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
+            rows = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(rows, list) or not rows:
+            return None
+        rows = list(reversed(rows))[-int(count):]
+        out = [{
+            "time": int(r[0]),
+            "low": float(r[1]),
+            "high": float(r[2]),
+            "open": float(r[3]),
+            "close": float(r[4]),
+            "tick_volume": float(r[5]),
+        } for r in rows]
+        return out if out else None
+    except Exception:
+        return None
+
+
 def _fetch_binance(base_sym, tf_label, count):
     pair = _BINANCE_MAP.get(base_sym)
     if not pair:
@@ -334,7 +412,12 @@ def copy_rates_from_pos(symbol, timeframe, start_pos=0, count=100):
                 _BINANCE_MAP["XAUUSD"] = "PAXGUSDT"
                 rows = _fetch_binance("XAUUSD", tf_label, max(count, 120))
     else:
-        rows = _fetch_binance(base, tf_label, max(count, 120)) or _fetch_yahoo(base, tf_label, max(count, 120))
+        rows = (
+            _fetch_kraken(base, tf_label, max(count, 120))
+            or _fetch_coinbase(base, tf_label, max(count, 120))
+            or _fetch_binance(base, tf_label, max(count, 120))
+            or _fetch_yahoo(base, tf_label, max(count, 120))
+        )
     if not rows:
         with _cache_lock:
             _fail_cache[key] = now
