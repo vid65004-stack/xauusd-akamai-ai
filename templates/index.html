@@ -1782,6 +1782,394 @@
       .akamai-tw-voice-btn { padding: 5px 9px; font-size: 11px; }
     }
 
+  
+    /* === AKAMAI Pro Motion & Interactive Effects === */
+    @keyframes akamaiFadeUp {
+      0% { opacity: 0; transform: translateY(18px) scale(0.985); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes akamaiShimmer {
+      0% { transform: translateX(-140%) skewX(-18deg); }
+      100% { transform: translateX(260%) skewX(-18deg); }
+    }
+    @keyframes akamaiGlowBorder {
+      0%, 100% { box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(56, 189, 248, 0.18); }
+      50% { box-shadow: 0 10px 34px rgba(14, 165, 233, 0.2), 0 0 0 1px rgba(250, 204, 21, 0.35); }
+    }
+    @keyframes akamaiFloatSlow {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-4px); }
+    }
+    @keyframes akamaiSonar {
+      0% { transform: scale(0.95); opacity: 0.75; }
+      70% { transform: scale(2.35); opacity: 0; }
+      100% { transform: scale(2.35); opacity: 0; }
+    }
+    @keyframes akamaiTextFlow {
+      0% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+      100% { background-position: 0% 50%; }
+    }
+    @keyframes akamaiLaserBar {
+      0% { background-position: 0% 50%; }
+      100% { background-position: 200% 50%; }
+    }
+    @keyframes akamaiRippleAnim {
+      0% { transform: translate(-50%, -50%) scale(0); opacity: 0.55; }
+      100% { transform: translate(-50%, -50%) scale(1); opacity: 0; }
+    }
+
+    .topbar {
+      animation: akamaiFadeUp 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+      backdrop-filter: blur(14px);
+      transition: border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+    .akamai-brand-title {
+      background: linear-gradient(90deg, #ffffff 0%, #fde047 35%, #38bdf8 70%, #ffffff 100%);
+      background-size: 220% auto;
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      animation: akamaiTextFlow 7s ease infinite;
+    }
+    .akamai-tw-bar {
+      animation: akamaiFadeUp 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.06s both, akamaiGlowBorder 4.2s ease-in-out infinite;
+    }
+    .akamai-tw-dot, .status-pill .dot {
+      position: relative;
+    }
+    .akamai-tw-dot::after, .status-pill .dot::after {
+      content: "";
+      position: absolute;
+      inset: -2px;
+      border-radius: 50%;
+      border: 1.5px solid currentColor;
+      background: inherit;
+      opacity: 0.5;
+      animation: akamaiSonar 2.1s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+      pointer-events: none;
+    }
+    .product-nav, .akamai-mob-bar {
+      animation: akamaiFadeUp 0.62s cubic-bezier(0.22, 1, 0.36, 1) 0.12s both;
+      backdrop-filter: blur(12px);
+    }
+
+    .card, .panel {
+      position: relative;
+      overflow: hidden;
+      transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+                  box-shadow 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+                  border-color 0.3s ease;
+      will-change: transform;
+    }
+    .card::before, .panel::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.75), rgba(250, 204, 21, 0.8), transparent);
+      background-size: 200% 100%;
+      opacity: 0.35;
+      transition: opacity 0.28s ease;
+      animation: akamaiLaserBar 4.5s linear infinite;
+      pointer-events: none;
+      z-index: 2;
+    }
+    .card::after, .panel::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(340px circle at var(--mx, 50%) var(--my, 50%), rgba(56, 189, 248, 0.11), transparent 65%);
+      opacity: 0;
+      transition: opacity 0.3s ease;
+      pointer-events: none;
+      z-index: 1;
+    }
+    .card:hover, .panel:hover {
+      transform: translateY(-3px);
+      border-color: rgba(56, 189, 248, 0.42) !important;
+      box-shadow: 0 18px 40px rgba(2, 6, 23, 0.48), 0 0 26px rgba(56, 189, 248, 0.13);
+    }
+    .card:hover::before, .panel:hover::before { opacity: 0.95; }
+    .card:hover::after, .panel:hover::after { opacity: 1; }
+
+    .kpi, .box-item, .amd-card {
+      transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1),
+                  box-shadow 0.26s ease,
+                  border-color 0.26s ease,
+                  background-color 0.26s ease;
+    }
+    .kpi:hover, .box-item:hover, .amd-card:hover {
+      transform: translateY(-3px) scale(1.015);
+      border-color: rgba(250, 204, 21, 0.45) !important;
+      box-shadow: 0 12px 26px rgba(2, 6, 23, 0.38), 0 0 16px rgba(250, 204, 21, 0.1);
+    }
+
+    /* Tactile Buttons, Tabs & Ripple */
+    button, .prod-tab, .sym-btn, .chat-chip, .tg-join-btn, .auth-nav-btn, .amd-card {
+      position: relative;
+      overflow: hidden;
+      transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1),
+                  box-shadow 0.22s ease,
+                  background 0.22s ease,
+                  border-color 0.22s ease,
+                  color 0.22s ease;
+    }
+    button:hover:not(:disabled),
+    .prod-tab:hover,
+    .sym-btn:hover,
+    .chat-chip:hover,
+    .tg-join-btn:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 6px 18px rgba(14, 165, 233, 0.2);
+    }
+    button:active:not(:disabled),
+    .prod-tab:active,
+    .sym-btn:active,
+    .chat-chip:active {
+      transform: translateY(0) scale(0.96);
+    }
+    .akamai-ripple-el {
+      position: absolute;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.45) 0%, rgba(56, 189, 248, 0.22) 55%, transparent 75%);
+      pointer-events: none;
+      animation: akamaiRippleAnim 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      z-index: 9;
+    }
+
+    .prod-tab.active, .sym-btn.active {
+      box-shadow: 0 6px 20px rgba(56, 189, 248, 0.34), 0 0 0 1px rgba(125, 211, 252, 0.35);
+    }
+    .prod-tab.active::after, .sym-btn.active::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      width: 45%;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+      animation: akamaiShimmer 3.2s ease-in-out infinite;
+      pointer-events: none;
+    }
+
+    .akamai-svg-badge, .badge-z {
+      animation: akamaiFloatSlow 3.8s ease-in-out infinite;
+    }
+
+    .chat-fab {
+      transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.26s ease;
+    }
+    .chat-fab:hover {
+      transform: translateY(-4px) scale(1.08);
+      box-shadow: 0 16px 34px rgba(14, 165, 233, 0.48);
+    }
+
+    /* Scroll Reveal Utility */
+    .akamai-reveal {
+      opacity: 0;
+      transform: translateY(20px) scale(0.985);
+      transition: opacity 0.58s cubic-bezier(0.22, 1, 0.36, 1),
+                  transform 0.58s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .akamai-reveal.akamai-in {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+
+    .akamai-tab-pop {
+      animation: akamaiFadeUp 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .topbar, .akamai-tw-bar, .product-nav, .akamai-mob-bar, .akamai-brand-title,
+      .akamai-svg-badge, .badge-z, .prod-tab.active::after, .sym-btn.active::after,
+      .akamai-tab-pop, .card::before, .panel::before, .akamai-tw-dot::after, .status-pill .dot::after {
+        animation: none !important;
+      }
+      .akamai-reveal { opacity: 1 !important; transform: none !important; transition: none !important; }
+      .card, .panel, .kpi, .box-item, .amd-card, button, .prod-tab, .sym-btn { transition: none !important; }
+    }
+  
+    /* === AKAMAI Splash & Feature Transition Curtain (Figma-style) === */
+    #akamaiSplashOverlay {
+      position: fixed;
+      inset: 0;
+      z-index: 99999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #060b18;
+      overflow: hidden;
+      transition: transform 0.68s cubic-bezier(0.76, 0, 0.24, 1),
+                  border-radius 0.68s cubic-bezier(0.76, 0, 0.24, 1),
+                  opacity 0.25s ease;
+      will-change: transform, border-radius;
+    }
+    #akamaiSplashOverlay.akamai-splash-wipe {
+      transform: translateY(-105%);
+      border-bottom-left-radius: 50% 14%;
+      border-bottom-right-radius: 50% 14%;
+      pointer-events: none;
+    }
+    #akamaiSplashOverlay.akamai-splash-done {
+      display: none !important;
+    }
+    .akamai-sp-bg-expand {
+      position: absolute;
+      width: 82px;
+      height: 82px;
+      border-radius: 22px;
+      background: linear-gradient(145deg, #1d4ed8 0%, #0f2b82 55%, #07143a 100%);
+      box-shadow: 0 18px 50px rgba(29, 78, 216, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+      transform: scale(1);
+      transition: transform 0.62s cubic-bezier(0.65, 0, 0.35, 1), border-radius 0.55s ease;
+      z-index: 1;
+    }
+    #akamaiSplashOverlay.akamai-sp-phase2 .akamai-sp-bg-expand {
+      transform: scale(36);
+      border-radius: 0;
+    }
+    .akamai-sp-lockup {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0px;
+      transition: gap 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #akamaiSplashOverlay.akamai-sp-phase3 .akamai-sp-lockup {
+      gap: 14px;
+    }
+    .akamai-sp-mark {
+      width: 56px;
+      height: 56px;
+      border-radius: 16px;
+      display: grid;
+      place-items: center;
+      font-weight: 900;
+      font-size: 30px;
+      letter-spacing: -0.04em;
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.1);
+      border: 1.5px solid rgba(255, 255, 255, 0.28);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+      transform: scale(0.86);
+      animation: akamaiSpPop 0.42s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+    }
+    @keyframes akamaiSpPop {
+      0% { transform: scale(0.7); opacity: 0; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .akamai-sp-wordmark {
+      max-width: 0;
+      opacity: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      transform: translateX(-14px);
+      transition: max-width 0.52s cubic-bezier(0.22, 1, 0.36, 1),
+                  opacity 0.42s ease 0.08s,
+                  transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #akamaiSplashOverlay.akamai-sp-phase3 .akamai-sp-wordmark {
+      max-width: 260px;
+      opacity: 1;
+      transform: translateX(0);
+    }
+    .akamai-sp-title {
+      font-size: 26px;
+      font-weight: 900;
+      letter-spacing: 0.03em;
+      color: #ffffff;
+      line-height: 1.1;
+    }
+    .akamai-sp-title span {
+      color: #facc15;
+    }
+    .akamai-sp-sub {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      color: #93c5fd;
+      margin-top: 3px;
+      text-transform: uppercase;
+    }
+
+    /* === Feature-Jump Transition Curtain === */
+    #akamaiFeatureWipe {
+      position: fixed;
+      inset: 0;
+      z-index: 99990;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(155deg, #0f2b82 0%, #081538 60%, #050a18 100%);
+      pointer-events: none;
+      transform: translateY(108%);
+      border-top-left-radius: 50% 16%;
+      border-top-right-radius: 50% 16%;
+      transition: transform 0.28s cubic-bezier(0.65, 0, 0.35, 1),
+                  border-radius 0.28s cubic-bezier(0.65, 0, 0.35, 1);
+      will-change: transform, border-radius;
+    }
+    #akamaiFeatureWipe.akamai-fw-enter {
+      transform: translateY(0%);
+      border-top-left-radius: 0;
+      border-top-right-radius: 0;
+    }
+    #akamaiFeatureWipe.akamai-fw-exit {
+      transform: translateY(-108%);
+      border-bottom-left-radius: 50% 16%;
+      border-bottom-right-radius: 50% 16%;
+      border-top-left-radius: 0;
+      border-top-right-radius: 0;
+    }
+    .akamai-fw-inner {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 14px 24px;
+      border-radius: 20px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.38);
+      transform: scale(0.92);
+      opacity: 0;
+      transition: transform 0.24s cubic-bezier(0.34, 1.56, 0.64, 1) 0.06s, opacity 0.2s ease 0.06s;
+    }
+    #akamaiFeatureWipe.akamai-fw-enter .akamai-fw-inner {
+      transform: scale(1);
+      opacity: 1;
+    }
+    .akamai-fw-badge {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      font-weight: 900;
+      font-size: 20px;
+      color: #07101f;
+      background: linear-gradient(135deg, #fde047, #38bdf8);
+    }
+    .akamai-fw-label {
+      font-size: 18px;
+      font-weight: 800;
+      color: #ffffff;
+      letter-spacing: 0.02em;
+    }
+    .akamai-fw-sub {
+      font-size: 11px;
+      font-weight: 600;
+      color: #93c5fd;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #akamaiSplashOverlay, #akamaiFeatureWipe { display: none !important; }
+    }
+
   </style>
 
   <!-- Additive Animated Background Styles -->
@@ -2621,6 +3009,27 @@
   </style>
 </head>
 <body>
+  <!-- AKAMAI Opening Splash & Feature Transition Curtain -->
+  <div id="akamaiSplashOverlay" aria-hidden="true">
+    <div class="akamai-sp-bg-expand"></div>
+    <div class="akamai-sp-lockup">
+      <div class="akamai-sp-mark">A</div>
+      <div class="akamai-sp-wordmark">
+        <div class="akamai-sp-title">AKAMAI <span>AI</span></div>
+        <div class="akamai-sp-sub">Signal Terminal</div>
+      </div>
+    </div>
+  </div>
+  <div id="akamaiFeatureWipe" aria-hidden="true">
+    <div class="akamai-fw-inner">
+      <div class="akamai-fw-badge" id="akamaiFwIcon">⚡</div>
+      <div>
+        <div class="akamai-fw-label" id="akamaiFwLabel">AI Signals</div>
+        <div class="akamai-fw-sub">AKAMAI AI SIGNAL</div>
+      </div>
+    </div>
+  </div>
+
 
   <div class="bg-fx-wrap" aria-hidden="true">
     <div class="bg-orb gold"></div>
@@ -6856,6 +7265,146 @@
       });
     }
   })();
+  </script>
+  <script>
+
+    // === AKAMAI Pro Motion: Scroll-Reveal, Spotlight Glow & Click Ripple ===
+    (function initAkamaiUiMotion() {
+      const cards = Array.from(document.querySelectorAll(".wrap .card, .wrap .panel"));
+      if ("IntersectionObserver" in window && cards.length) {
+        const io = new IntersectionObserver((entries) => {
+          entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+              entry.target.classList.add("akamai-in");
+              io.unobserve(entry.target);
+            }
+          });
+        }, { threshold: 0.04, rootMargin: "0px 0px -16px 0px" });
+
+        cards.forEach((el, idx) => {
+          const rect = el.getBoundingClientRect();
+          if (rect.top < window.innerHeight * 0.96) {
+            el.style.animation = `akamaiFadeUp 0.54s cubic-bezier(0.22, 1, 0.36, 1) ${Math.min(idx * 0.045, 0.32)}s both`;
+          } else {
+            el.classList.add("akamai-reveal");
+            io.observe(el);
+          }
+        });
+      }
+
+      // Desktop cursor spotlight on cards
+      if (window.matchMedia && window.matchMedia("(pointer: fine)").matches) {
+        cards.forEach((card) => {
+          card.addEventListener("pointermove", (e) => {
+            const r = card.getBoundingClientRect();
+            card.style.setProperty("--mx", `${e.clientX - r.left}px`);
+            card.style.setProperty("--my", `${e.clientY - r.top}px`);
+          });
+        });
+      }
+
+      // Smooth tab pop animation
+      document.querySelectorAll(".prod-tab, .sym-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".wrap .card").forEach((c) => {
+            if (c.offsetParent !== null) {
+              c.classList.remove("akamai-tab-pop");
+              void c.offsetWidth;
+              c.classList.add("akamai-tab-pop");
+            }
+          });
+        });
+      });
+
+      // Tactile ripple wave on buttons & cards
+      document.addEventListener("pointerdown", (e) => {
+        const target = e.target.closest("button, .prod-tab, .sym-btn, .chat-chip, .amd-card");
+        if (!target || target.disabled) return;
+        const rect = target.getBoundingClientRect();
+        const size = Math.max(rect.width, rect.height) * 1.9;
+        const rip = document.createElement("span");
+        rip.className = "akamai-ripple-el";
+        rip.style.width = `${size}px`;
+        rip.style.height = `${size}px`;
+        rip.style.left = `${e.clientX - rect.left}px`;
+        rip.style.top = `${e.clientY - rect.top}px`;
+        target.appendChild(rip);
+        setTimeout(() => rip.remove(), 580);
+      }, { passive: true });
+    })();
+  </script>
+  <script>
+
+    // === AKAMAI Splash Opening & Feature-Jump Transition ===
+    (function initAkamaiSplashAndFeatureWipe() {
+      const splash = document.getElementById("akamaiSplashOverlay");
+      if (splash) {
+        const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (reduced) {
+          splash.classList.add("akamai-splash-done");
+        } else {
+          setTimeout(() => splash.classList.add("akamai-sp-phase2"), 280);
+          setTimeout(() => splash.classList.add("akamai-sp-phase3"), 780);
+          setTimeout(() => splash.classList.add("akamai-splash-wipe"), 1580);
+          setTimeout(() => splash.classList.add("akamai-splash-done"), 2300);
+          splash.addEventListener("pointerdown", () => {
+            splash.classList.add("akamai-splash-wipe");
+            setTimeout(() => splash.classList.add("akamai-splash-done"), 680);
+          }, { once: true, passive: true });
+        }
+      }
+
+      const wipe = document.getElementById("akamaiFeatureWipe");
+      const fwIcon = document.getElementById("akamaiFwIcon");
+      const fwLabel = document.getElementById("akamaiFwLabel");
+      if (!wipe || !fwLabel) return;
+
+      const iconMap = {
+        "all": "⚡",
+        "ai-signals": "🤖",
+        "ksnr-auto": "🎯",
+        "news-signals": "📰",
+        "market-news": "🌐",
+        "track-record": "📊",
+        "certificates": "🏆",
+        "market-analysis": "📈",
+        "pricing": "💎"
+      };
+      let wipeTimer1 = null;
+      let wipeTimer2 = null;
+
+      function triggerFeatureWipe(targetKey, labelText) {
+        if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        clearTimeout(wipeTimer1);
+        clearTimeout(wipeTimer2);
+        wipe.classList.remove("akamai-fw-enter", "akamai-fw-exit");
+        wipe.style.transition = "none";
+        void wipe.offsetWidth;
+        wipe.style.transition = "";
+
+        if (fwIcon) fwIcon.textContent = iconMap[targetKey] || "⚡";
+        fwLabel.textContent = String(labelText || "AKAMAI AI").replace(/^[^a-zA-Z0-9ក-៿]+/, "").trim() || "AKAMAI AI";
+
+        wipe.classList.add("akamai-fw-enter");
+        wipeTimer1 = setTimeout(() => {
+          wipe.classList.remove("akamai-fw-enter");
+          wipe.classList.add("akamai-fw-exit");
+          wipeTimer2 = setTimeout(() => {
+            wipe.classList.remove("akamai-fw-exit");
+          }, 300);
+        }, 310);
+      }
+
+      document.addEventListener("click", (e) => {
+        if (!e.isTrusted) return;
+        const tab = e.target.closest(".prod-tab, .amd-card");
+        if (!tab) return;
+        if (tab.classList.contains("active")) return;
+        const targetKey = tab.getAttribute("data-target") || "";
+        const label = tab.querySelector(".amd-card-ttl") ? tab.querySelector(".amd-card-ttl").textContent : tab.textContent;
+        triggerFeatureWipe(targetKey, label);
+      }, true);
+    })();
   </script>
 </body>
 </html>
