@@ -556,7 +556,7 @@ def create_auth_blueprint():
             return jsonify({"ok": True})
         redirect_uri = os.getenv("GOOGLE_REDIRECT_URI", "").strip() or (request.url_root.rstrip("/") + "/api/auth/google/callback")
         st_nonce = secrets.token_urlsafe(24)
-        st_sig = hmac.new(_get_secret(), st_nonce.encode("utf-8"), hashlib.sha256).hexdigest()
+        st_sig = hmac.new(_SECRET, st_nonce.encode("utf-8"), hashlib.sha256).hexdigest()
         state_val = f"{st_nonce}.{st_sig}"
         qs = urllib.parse.urlencode({
             "client_id": GOOGLE_CLIENT_ID,
