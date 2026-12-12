@@ -2570,7 +2570,7 @@
     <section class="product-section" data-product="track-record">
       <div class="card">
         <div class="card-title">
-          <span>TRANSPARENCY • Official Track Record</span>
+          <span>TRANSPARENCY • Live Track Record</span>
           <span style="background:rgba(34,197,94,0.16);color:var(--green);padding:3px 10px;border-radius:999px;font-size:0.74rem;font-weight:700;text-transform:none;">No cherry-picking</span>
         </div>
         <div class="sub" style="margin-bottom:12px;">All-time verified performance — price-verified fills, closed outcomes, never a daily reset.</div>
@@ -2754,13 +2754,13 @@
                 <li>✓ Price Watch Level Alerts</li>
               </ul>
             </div>
-            <button class="secondary" type="button" onclick="alert('Starter plan is already active on your local MT5 desk!')">Active Locally</button>
+            <button class="secondary" type="button" onclick="alert('Starter plan is already active on your local MT5 desk!')">Active 24/7 Cloud + MT5</button>
           </div>
 
           <div class="plan-card featured">
             <div>
               <div style="font-weight:700;color:var(--gold);">PRO TELEGRAM</div>
-              <div class="plan-price">$19 <span style="font-size:0.85rem;color:var(--muted);">/ month</span></div>
+              <div class="plan-price">$10 <span style="font-size:0.85rem;color:var(--muted);">/ month</span></div>
               <ul class="plan-list">
                 <li>✓ Everything in Starter</li>
                 <li>✓ Instant Telegram BUY/SELL Alerts</li>
@@ -2774,7 +2774,7 @@
           <div class="plan-card">
             <div>
               <div style="font-weight:700;color:var(--blue);">VIP DESK</div>
-              <div class="plan-price">$49 <span style="font-size:0.85rem;color:var(--muted);">/ month</span></div>
+              <div class="plan-price">$20 <span style="font-size:0.85rem;color:var(--muted);">/ month</span></div>
               <ul class="plan-list">
                 <li>✓ Everything in Pro Telegram</li>
                 <li>✓ Custom Risk % &amp; ATR Multipliers</li>
@@ -3295,7 +3295,7 @@
           tbody.innerHTML = hist.map((item) => `
             <tr>
               <td>${formatUtcAndLocal(item.generated_ts || item.bar_ts)}</td>
-              <td style="font-weight:700;color:${item.signal === "BUY" ? "var(--green)" : "var(--red)"}">${item.signal}${item.news_tag ? " [NEWS]" : ""}</td>
+              <td style="font-weight:700;color:${item.signal === "BUY" ? "var(--green)" : "var(--red)"}"><span style="color:#fde047;margin-right:6px;">${item.symbol || "XAUUSD"}</span>${item.signal}${item.news_tag ? " [NEWS]" : ""}</td>
               <td>${item.entry ?? "—"}</td>
               <td>${item.sl ?? "—"}</td>
               <td>${item.tp1 ?? "—"}</td>
@@ -4941,6 +4941,7 @@
           <thead>
             <tr>
               <th>Time</th>
+              <th>Symbol</th>
               <th>Side</th>
               <th>Entry</th>
               <th>SL</th>
@@ -4951,7 +4952,7 @@
             </tr>
           </thead>
           <tbody id="djTableBody">
-            <tr><td colspan="8" style="color:var(--muted);text-align:center;">Waiting for live signals...</td></tr>
+            <tr><td colspan="9" style="color:var(--muted);text-align:center;">Waiting for live signals...</td></tr>
           </tbody>
         </table>
       </div>
@@ -4964,12 +4965,19 @@
     const tbody = document.getElementById("djTableBody");
     let chosenDate = "";
 
-    function fmtHit(val, hit, isSl) {
+    function symDec(sym) {
+      const s = String(sym || "XAUUSD").toUpperCase();
+      if (s === "EURUSD" || s === "GBPUSD") return 5;
+      if (s === "XRP") return 4;
+      if (s === "USDJPY" || s === "XAGUSD") return 3;
+      return 2;
+    }
+    function fmtHit(val, hit, isSl, dec = 2) {
       if (val == null) return "—";
-      if (!hit) return Number(val).toFixed(2);
+      if (!hit) return Number(val).toFixed(dec);
       return isSl
-        ? `<span style="color:#fca5a5;font-weight:800;">${Number(val).toFixed(2)} ✕</span>`
-        : `<span style="color:#4ade80;font-weight:800;">${Number(val).toFixed(2)} ✓</span>`;
+        ? `<span style="color:#fca5a5;font-weight:800;">${Number(val).toFixed(dec)} ✕</span>`
+        : `<span style="color:#4ade80;font-weight:800;">${Number(val).toFixed(dec)} ✓</span>`;
     }
 
     async function loadJournal() {
@@ -5022,22 +5030,25 @@
 
         const rows = d.entries || [];
         if (!rows.length) {
-          tbody.innerHTML = `<tr><td colspan="8" style="color:var(--muted);text-align:center;">No signals recorded on ${chosenDate} yet.</td></tr>`;
+          tbody.innerHTML = `<tr><td colspan="9" style="color:var(--muted);text-align:center;">No signals recorded on ${chosenDate} yet.</td></tr>`;
           return;
         }
         tbody.innerHTML = rows.map((e) => {
           const st = e.status || "OPEN";
           const stCls = st === "SL" ? "dj-sl" : (st.startsWith("TP") ? "dj-hit" : "dj-open");
           const sideCol = e.side === "BUY" ? "#4ade80" : "#fca5a5";
+          const esym = (e.symbol || "XAUUSD").toUpperCase();
+          const dec = symDec(esym);
           return `
             <tr>
               <td>${e.time || "—"}</td>
+              <td style="font-weight:800;color:#fde047;">${esym}</td>
               <td style="font-weight:800;color:${sideCol};">${e.side}</td>
-              <td>${Number(e.entry).toFixed(2)}</td>
-              <td>${fmtHit(e.sl, e.sl_hit, true)}</td>
-              <td>${fmtHit(e.tp1, e.tp1_hit, false)}</td>
-              <td>${fmtHit(e.tp2, e.tp2_hit, false)}</td>
-              <td>${fmtHit(e.tp3, e.tp3_hit, false)}</td>
+              <td>${Number(e.entry).toFixed(dec)}</td>
+              <td>${fmtHit(e.sl, e.sl_hit, true, dec)}</td>
+              <td>${fmtHit(e.tp1, e.tp1_hit, false, dec)}</td>
+              <td>${fmtHit(e.tp2, e.tp2_hit, false, dec)}</td>
+              <td>${fmtHit(e.tp3, e.tp3_hit, false, dec)}</td>
               <td><span class="dj-pill ${stCls}">${st}</span></td>
             </tr>
           `;
@@ -5820,7 +5831,7 @@
       <button type="button" class="amd-card" data-target="certificates">
         <span class="amd-card-ico">🏆</span>
         <div class="amd-card-ttl">Certificates</div>
-        <div class="amd-card-sub">Verified Milestones</div>
+        <div class="amd-card-sub">Performance Milestones</div>
       </button>
       <button type="button" class="amd-card" data-target="market-analysis">
         <span class="amd-card-ico">🧠</span>
