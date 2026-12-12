@@ -1,0 +1,497 @@
+"""
+Additive Authentication & Dev/Founder Approval Blueprint (/api/auth/*) for AKAMAI AI SIGNAL.
+- Normal users register with approved=False (locked until Dev · Founder unlocks them).
+- Saves every checkout order in payment_requests.json + users.json and notifies Founder via Telegram
+  with customer email, plan, amount, order ref, and exact features purchased.
+- Only the Dev · Founder account can view users/orders and unlock/lock user accounts.
+"""
+import datetime
+import hashlib
+import hmac
+import html
+import json
+import os
+import secrets
+import threading
+import time
+import urllib.request
+from flask import Blueprint, jsonify, make_response, request
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+USERS_FILE = os.path.join(BASE_DIR, "users.json")
+PAY_FILE = os.path.join(BASE_DIR, "payment_requests.json")
+_SECRET_FILE = os.path.join(BASE_DIR, ".auth_secret")
+TZ_KH = datetime.timezone(datetime.timedelta(hours=7))
+
+FOUNDER_EMAIL = os.getenv("FOUNDER_EMAIL", "vid65004@gmail.com").strip().lower()
+FOUNDER_PASSWORD = os.getenv("FOUNDER_PASSWORD", "Vidd@#@2005")
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "9014432276:AAHao7yIUpRNEF5h5LqE99DVb2cIW4Q_zO0")
+FOUNDER_TG_CHAT_ID = os.getenv("FOUNDER_TELEGRAM_CHAT_ID", os.getenv("TELEGRAM_CHAT_ID", "5953851952"))
+
+PLAN_FEATURES = {
+    "pro": [
+        "Analyze Charts (M15 · 4-AI Mix + Chart Vision)",
+        "Chart Analyzer (M15→M1 Limit Zones)",
+        "Daily Signal Log CSV Export",
+        "All Free Features",
+    ],
+    "vip": [
+        "K-SNR Auto Signal (M1–H4 A+ Sniper)",
+        "3-Stage USD News Signals (Sticky + Telegram)",
+        "Macro DXY/US10Y Engine",
+        "AI Market Chat (Khmer)",
+        "All Pro Features",
+    ],
+    "premium": [
+        "100% Full Platform Access",
+        "Gemini AI Macro Brief",
+        "Unlimited AI Market Chat",
+        "Priority 1-on-1 Telegram Support",
+        "All VIP & Pro Features",
+    ],
+}
+
+
+def _now_kh_str():
+    return datetime.datetime.now(TZ_KH).strftime("%Y-%m-%d %H:%M:%S ICT")
+
+
+def _notify_founder_payment_async(email, name, plan, billing, amount, ref, features):
+    token = (TELEGRAM_BOT_TOKEN or "").strip()
+    chat_id = (FOUNDER_TG_CHAT_ID or "").strip()
+    if not token or not chat_id:
+        return
+    feat_lines = "\n".join(f"  • {html.escape(f)}" for f in (features or []))
+    msg = (
+        f"💳 <b>NEW PAYMENT / PLAN ORDER</b>\n"
+        f"━━━━━━━━━━━━━━━\n"
+        f"• <b>User:</b> {html.escape(name)} (<code>{html.escape(email)}</code>)\n"
+        f"• <b>Plan:</b> {html.escape(plan.upper())} ({html.escape(billing)})\n"
+        f"• <b>Amount:</b> {html.escape(amount or '—')}\n"
+        f"• <b>Order Ref:</b> <code>{html.escape(ref or '—')}</code>\n"
+        f"• <b>Time:</b> {_now_kh_str()}\n"
+        f"• <b>Features Bought:</b>\n{feat_lines}\n"
+        f"━━━━━━━━━━━━━━━\n"
+        f"<i>Open Website → Users (Founder) to verify payment &amp; unlock {html.escape(plan.upper())}.</i>"
+    )
+
+    def _worker():
+        try:
+            url = f"https://api.telegram.org/bot{token}/sendMessage"
+            payload = json.dumps({
+                "chat_id": chat_id,
+                "text": msg,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            }).encode("utf-8")
+            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+            urllib.request.urlopen(req, timeout=8)
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+def _get_secret():
+    if os.path.exists(_SECRET_FILE):
+        try:
+            with open(_SECRET_FILE, "r", encoding="utf-8") as f:
+                s = f.read().strip()
+                if s:
+                    return s
+        except Exception:
+            pass
+    s = secrets.token_hex(32)
+    try:
+        with open(_SECRET_FILE, "w", encoding="utf-8") as f:
+            f.write(s)
+    except Exception:
+        pass
+    return s
+
+
+_SECRET = _get_secret().encode("utf-8")
+
+
+def _load_users():
+    if not os.path.exists(USERS_FILE):
+        return {}
+    try:
+        with open(USERS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_users(users):
+    try:
+        with open(USERS_FILE, "w", encoding="utf-8") as f:
+            json.dump(users, f, indent=2, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def _load_pay_requests():
+    if not os.path.exists(PAY_FILE):
+        return []
+    try:
+        with open(PAY_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _save_pay_requests(reqs):
+    try:
+        with open(PAY_FILE, "w", encoding="utf-8") as f:
+            json.dump(reqs[-500:], f, indent=2, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def _hash_pw(password, salt=None):
+    salt = salt or secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120000).hex()
+    return f"{salt}${dk}"
+
+
+def _verify_pw(password, stored):
+    try:
+        salt, _ = stored.split("$", 1)
+        return hmac.compare_digest(_hash_pw(password, salt), stored)
+    except Exception:
+        return False
+
+
+def _sign_token(email, name, role, exp_ts):
+    payload = f"{email}|{name}|{role}|{exp_ts}"
+    sig = hmac.new(_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload}|{sig}"
+
+
+def _verify_token(token):
+    if not token:
+        return None
+    try:
+        email, name, role, exp_s, sig = token.rsplit("|", 4)
+        payload = f"{email}|{name}|{role}|{exp_s}"
+        expected = hmac.new(_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            return None
+        if int(exp_s) < int(time.time()):
+            return None
+        return {"email": email, "name": name, "role": role}
+    except Exception:
+        return None
+
+
+
+def _send_custom_telegram(bot_token, chat_id, text):
+    token = (bot_token or "").strip()
+    cid = (chat_id or "").strip()
+    if not token or ":" not in token or not cid:
+        return False, "Invalid Telegram Bot Token or Chat ID."
+    try:
+        url = f"https://api.telegram.org/bot{token}/sendMessage"
+        payload = json.dumps({
+            "chat_id": cid,
+            "text": text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        }).encode("utf-8")
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            raw = resp.read().decode("utf-8", errors="ignore")
+            data = json.loads(raw) if raw else {}
+            if data.get("ok"):
+                return True, None
+            return False, data.get("description") or "Telegram API error"
+    except Exception as e:
+        return False, str(e)
+
+
+def _current_user_state():
+    tok = request.cookies.get("akamai_session") or request.headers.get("X-Auth-Token")
+    sess = _verify_token(tok)
+    if not sess:
+        return None
+    if sess["role"] == "founder" and sess["email"] == FOUNDER_EMAIL:
+        return {"email": sess["email"], "name": "Dev · Founder", "role": "founder", "approved": True, "plan": "premium", "requested_plan": "premium"}
+    users = _load_users()
+    u = users.get(sess["email"])
+    if not u:
+        return None
+    approved = bool(u.get("approved", False))
+    plan = (u.get("plan") or ("pro" if approved else "free")).lower() if approved else "free"
+    return {
+        "email": sess["email"],
+        "name": u.get("name", sess["name"]),
+        "role": u.get("role", "user"),
+        "approved": approved,
+        "plan": plan,
+        "requested_plan": (u.get("requested_plan") or "").lower(),
+        "has_custom_tg": bool(u.get("custom_tg_bot_token") and u.get("custom_tg_chat_id")),
+        "custom_tg_chat_id": u.get("custom_tg_chat_id") or "",
+    }
+
+
+def create_auth_blueprint():
+    bp = Blueprint("auth_pro", __name__)
+
+    @bp.before_app_request
+    def _guard_test_telegram():
+        if request.path != "/api/test-telegram" or request.method != "POST":
+            return None
+        user = _current_user_state()
+        if user and user.get("role") == "founder" and user.get("email") == FOUNDER_EMAIL:
+            return None  # Founder uses app.py's system Telegram bot
+
+        data = request.get_json(silent=True) or {}
+        bot_token = (data.get("bot_token") or "").strip()
+        chat_id = (data.get("chat_id") or "").strip()
+
+        if (not bot_token or not chat_id) and user:
+            users = _load_users()
+            u = users.get(user["email"]) or {}
+            bot_token = bot_token or (u.get("custom_tg_bot_token") or "").strip()
+            chat_id = chat_id or (u.get("custom_tg_chat_id") or "").strip()
+
+        if not bot_token or ":" not in bot_token or not chat_id:
+            return jsonify({
+                "ok": False,
+                "need_custom_bot": True,
+                "error": "មានតែ Founder ទេដែលប្រើ Bot របស់ប្រព័ន្ធបាន! សូមបញ្ចូល Telegram Bot Token និង Chat ID ផ្ទាល់ខ្លួនរបស់អ្នកដើម្បី Test។",
+            }), 403
+
+        ok, err = _send_custom_telegram(
+            bot_token,
+            chat_id,
+            "✅ <b>AKAMAI AI SIGNAL</b>: Personal Telegram bot connected successfully!",
+        )
+        if ok and user:
+            users = _load_users()
+            if user["email"] in users:
+                users[user["email"]]["custom_tg_bot_token"] = bot_token
+                users[user["email"]]["custom_tg_chat_id"] = chat_id
+                _save_users(users)
+        return jsonify({"ok": ok, "custom": True, "error": err}), (200 if ok else 400)
+
+    @bp.route("/api/auth/stats")
+    def api_auth_stats():
+        users = _load_users()
+        items = sorted(users.items(), key=lambda kv: kv[1].get("created_at", 0), reverse=True)
+        initials = []
+        for em, info in items[:5]:
+            raw = (info.get("name") or em or "T").strip()
+            initials.append(raw[0].upper() if raw else "T")
+        return jsonify({"ok": True, "count": len(users), "initials": initials})
+
+    @bp.route("/api/auth/me")
+    def api_auth_me():
+        user = _current_user_state()
+        return jsonify({"logged_in": bool(user), "user": user})
+
+    @bp.route("/api/auth/register", methods=["POST"])
+    def api_auth_register():
+        data = request.get_json(silent=True) or {}
+        email = (data.get("email") or "").strip().lower()
+        password = data.get("password") or ""
+        name = (data.get("name") or email.split("@")[0] or "Trader").strip()
+
+        if not email or "@" not in email:
+            return jsonify({"ok": False, "error": "Please enter a valid email address."}), 400
+        if email == FOUNDER_EMAIL:
+            return jsonify({"ok": False, "error": "Reserved Dev · Founder email."}), 400
+        if len(password) < 4:
+            return jsonify({"ok": False, "error": "Password must be at least 4 characters."}), 400
+
+        users = _load_users()
+        if email in users:
+            return jsonify({"ok": False, "error": "Email already registered. Please sign in."}), 400
+
+        users[email] = {
+            "name": name,
+            "pw": _hash_pw(password),
+            "role": "user",
+            "approved": False,  # Locked until Dev · Founder unlocks
+            "created_at": int(time.time()),
+        }
+        _save_users(users)
+
+        exp = int(time.time()) + 30 * 86400
+        tok = _sign_token(email, name, "user", exp)
+        resp = make_response(jsonify({
+            "ok": True,
+            "user": {"email": email, "name": name, "role": "user", "approved": False},
+        }))
+        resp.set_cookie("akamai_session", tok, max_age=30 * 86400, httponly=True, samesite="Lax")
+        return resp
+
+    @bp.route("/api/auth/login", methods=["POST"])
+    def api_auth_login():
+        data = request.get_json(silent=True) or {}
+        email = (data.get("email") or "").strip().lower()
+        password = data.get("password") or ""
+        remember = bool(data.get("remember", True))
+        ttl = (30 * 86400) if remember else 86400
+
+        if email == FOUNDER_EMAIL and hmac.compare_digest(password, FOUNDER_PASSWORD):
+            tok = _sign_token(FOUNDER_EMAIL, "Dev · Founder", "founder", int(time.time()) + ttl)
+            resp = make_response(jsonify({
+                "ok": True,
+                "user": {"email": FOUNDER_EMAIL, "name": "Dev · Founder", "role": "founder", "approved": True},
+            }))
+            resp.set_cookie("akamai_session", tok, max_age=ttl if remember else None, httponly=True, samesite="Lax")
+            return resp
+
+        users = _load_users()
+        u = users.get(email)
+        if not u or not _verify_pw(password, u.get("pw", "")):
+            return jsonify({"ok": False, "error": "Invalid email or password."}), 401
+
+        role = u.get("role", "user")
+        approved = bool(u.get("approved", False))
+        plan = (u.get("plan") or ("pro" if approved else "free")).lower() if approved else "free"
+        tok = _sign_token(email, u["name"], role, int(time.time()) + ttl)
+        resp = make_response(jsonify({
+            "ok": True,
+            "user": {"email": email, "name": u["name"], "role": role, "approved": approved, "plan": plan, "requested_plan": (u.get("requested_plan") or "").lower()},
+        }))
+        resp.set_cookie("akamai_session", tok, max_age=ttl if remember else None, httponly=True, samesite="Lax")
+        return resp
+
+    @bp.route("/api/auth/logout", methods=["POST"])
+    def api_auth_logout():
+        resp = make_response(jsonify({"ok": True}))
+        resp.delete_cookie("akamai_session")
+        return resp
+
+    @bp.route("/api/auth/admin/users")
+    def api_auth_admin_users():
+        me = _current_user_state()
+        if not me or me.get("role") != "founder":
+            return jsonify({"ok": False, "error": "Dev · Founder access required."}), 403
+        users = _load_users()
+        reqs = _load_pay_requests()
+        latest_req_by_email = {}
+        for r in reqs:
+            em = (r.get("email") or "").lower()
+            if em:
+                latest_req_by_email[em] = r
+
+        out = []
+        for em, info in users.items():
+            last_order = info.get("last_order") or latest_req_by_email.get(em)
+            active_plan = (info.get("plan") or "free").lower()
+            req_plan = (info.get("requested_plan") or "").lower()
+            feat_plan = req_plan if req_plan in PLAN_FEATURES else (active_plan if active_plan in PLAN_FEATURES else "")
+            out.append({
+                "email": em,
+                "name": info.get("name", em),
+                "approved": bool(info.get("approved", False)),
+                "plan": active_plan,
+                "requested_plan": req_plan,
+                "features": PLAN_FEATURES.get(feat_plan, []),
+                "last_order": last_order,
+                "created_at": info.get("created_at", 0),
+            })
+        out.sort(key=lambda x: ((x.get("last_order") or {}).get("created_at", 0), x["created_at"]), reverse=True)
+        pending_orders = [r for r in reversed(reqs) if r.get("status") == "pending_founder_approval"]
+        return jsonify({"ok": True, "users": out, "pending_orders": pending_orders[:30]})
+
+    @bp.route("/api/auth/admin/toggle", methods=["POST"])
+    def api_auth_admin_toggle():
+        me = _current_user_state()
+        if not me or me.get("role") != "founder":
+            return jsonify({"ok": False, "error": "Only Dev · Founder can unlock users."}), 403
+        data = request.get_json(silent=True) or {}
+        email = (data.get("email") or "").strip().lower()
+        approved = bool(data.get("approved", False))
+
+        users = _load_users()
+        if email not in users:
+            return jsonify({"ok": False, "error": "User not found."}), 404
+        plan = (data.get("plan") or users[email].get("requested_plan") or "pro").strip().lower()
+        if plan not in ("pro", "vip", "premium"):
+            plan = "pro"
+        users[email]["approved"] = approved
+        users[email]["plan"] = plan if approved else "free"
+        if users[email].get("last_order"):
+            users[email]["last_order"]["status"] = "approved" if approved else "locked"
+        _save_users(users)
+
+        reqs = _load_pay_requests()
+        changed_req = False
+        for r in reqs:
+            if (r.get("email") or "").lower() == email and r.get("status") == "pending_founder_approval":
+                r["status"] = "approved" if approved else "locked"
+                r["resolved_at"] = _now_kh_str()
+                changed_req = True
+        if changed_req:
+            _save_pay_requests(reqs)
+
+        return jsonify({"ok": True, "email": email, "approved": approved, "plan": users[email]["plan"]})
+
+    @bp.route("/api/auth/payment_request", methods=["POST"])
+    def api_auth_payment_request():
+        data = request.get_json(silent=True) or {}
+        email = (data.get("email") or "").strip().lower()
+        password = data.get("password") or ""
+        plan = (data.get("plan") or "pro").strip().lower()
+        if plan not in ("pro", "vip", "premium"):
+            plan = "pro"
+        billing = str(data.get("billing") or "monthly").strip().lower()
+        amount = str(data.get("amount") or "").strip()
+        ref = str(data.get("ref") or "").strip()
+
+        if not email or "@" not in email:
+            return jsonify({"ok": False, "error": "Please enter a valid email address."}), 400
+        if len(password) < 4:
+            return jsonify({"ok": False, "error": "Please enter your account password (min 4 chars)."}), 400
+
+        features = PLAN_FEATURES.get(plan, [])
+        order_rec = {
+            "ref": ref,
+            "plan": plan,
+            "features": features,
+            "billing": billing,
+            "amount": amount,
+            "email": email,
+            "created_at": int(time.time()),
+            "time_kh": _now_kh_str(),
+            "status": "pending_founder_approval",
+        }
+
+        users = _load_users()
+        if email in users:
+            if not _verify_pw(password, users[email].get("pw", "")):
+                return jsonify({"ok": False, "error": "Incorrect password for this email."}), 401
+            users[email]["requested_plan"] = plan
+            users[email]["last_order"] = order_rec
+            user_name = users[email].get("name", email.split("@")[0])
+        else:
+            user_name = email.split("@")[0] or "Trader"
+            users[email] = {
+                "name": user_name,
+                "pw": _hash_pw(password),
+                "role": "user",
+                "approved": False,  # NEVER auto-unlock! Only Dev · Founder can unlock after receiving payment
+                "plan": "free",
+                "requested_plan": plan,
+                "last_order": order_rec,
+                "created_at": int(time.time()),
+            }
+        _save_users(users)
+
+        reqs = _load_pay_requests()
+        reqs.append(order_rec)
+        _save_pay_requests(reqs)
+
+        # Immediately notify Dev · Founder on Telegram with user & purchased features
+        _notify_founder_payment_async(email, user_name, plan, billing, amount, ref, features)
+
+        return jsonify({"ok": True, "ref": ref, "approved": False})
+
+    return bp

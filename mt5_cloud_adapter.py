@@ -1,0 +1,291 @@
+"""
+Cloud MetaTrader5 Adapter for Linux / Render.com ($0 Free Cloud Hosting).
+Provides live market candles & ticks from Binance (Crypto) and Yahoo Finance
+(XAUUSD, XAGUSD, USOIL, NASDAQ, EURUSD, GBPUSD, USDJPY) when Windows MT5
+is not available, with zero edits to app.py.
+"""
+import os
+import json
+import time
+import threading
+import urllib.request
+from types import SimpleNamespace
+
+TIMEFRAME_M1 = 1
+TIMEFRAME_M5 = 5
+TIMEFRAME_M15 = 15
+TIMEFRAME_M30 = 30
+TIMEFRAME_H1 = 16385
+TIMEFRAME_H4 = 16388
+
+_YAHOO_MAP = {
+    "XAUUSD": "GC=F",
+    "XAGUSD": "SI=F",
+    "USOIL": "CL=F",
+    "NASDAQ": "NQ=F",
+    "EURUSD": "EURUSD=X",
+    "GBPUSD": "GBPUSD=X",
+    "USDJPY": "USDJPY=X",
+    "BTC": "BTC-USD",
+    "ETH": "ETH-USD",
+    "SOL": "SOL-USD",
+    "BNB": "BNB-USD",
+    "XRP": "XRP-USD",
+}
+
+_BINANCE_MAP = {
+    "BTC": "BTCUSDT",
+    "BTCUSD": "BTCUSDT",
+    "ETH": "ETHUSDT",
+    "ETHUSD": "ETHUSDT",
+    "SOL": "SOLUSDT",
+    "SOLUSD": "SOLUSDT",
+    "BNB": "BNBUSDT",
+    "BNBUSD": "BNBUSDT",
+    "XRP": "XRPUSDT",
+    "XRPUSD": "XRPUSDT",
+}
+
+_DIGITS_MAP = {
+    "EURUSD": 5,
+    "GBPUSD": 5,
+    "XRP": 4,
+    "USDJPY": 3,
+    "XAGUSD": 3,
+}
+
+_cache_lock = threading.Lock()
+_rates_cache = {}   # (sym, tf) -> (ts, _RatesArray)
+_tick_cache = {}    # sym -> (ts, SimpleNamespace)
+
+
+class _ColumnProxy:
+    def __init__(self, vals):
+        self._vals = list(vals)
+
+    def tolist(self):
+        return list(self._vals)
+
+    def __iter__(self):
+        return iter(self._vals)
+
+    def __len__(self):
+        return len(self._vals)
+
+    def __getitem__(self, idx):
+        return self._vals[idx]
+
+
+class _RatesArray:
+    """Mimics MetaTrader5 numpy structured array for app.py & signal_engine.py."""
+    def __init__(self, rows):
+        self._rows = list(rows)
+
+    def __len__(self):
+        return len(self._rows)
+
+    def __getitem__(self, key):
+        if isinstance(key, str):
+            return _ColumnProxy([r[key] for r in self._rows])
+        if isinstance(key, slice):
+            return _RatesArray(self._rows[key])
+        return self._rows[key]
+
+    def __iter__(self):
+        return iter(self._rows)
+
+
+def _norm_sym(sym):
+    s = (sym or "XAUUSD").strip().upper()
+    for base in ("XAUUSD", "XAGUSD", "USOIL", "NASDAQ", "EURUSD", "GBPUSD", "USDJPY", "BTC", "ETH", "SOL", "BNB", "XRP"):
+        if s.startswith(base):
+            return base
+    if s in ("GOLD",):
+        return "XAUUSD"
+    if s in ("SILVER",):
+        return "XAGUSD"
+    if s in ("WTI", "XTIUSD", "CL"):
+        return "USOIL"
+    if s in ("NAS100", "USTEC", "US100", "NDX"):
+        return "NASDAQ"
+    return s
+
+
+def _tf_to_str(tf):
+    return {
+        TIMEFRAME_M1: "M1",
+        TIMEFRAME_M5: "M5",
+        TIMEFRAME_M15: "M15",
+        TIMEFRAME_M30: "M30",
+        TIMEFRAME_H1: "H1",
+        TIMEFRAME_H4: "H4",
+    }.get(tf, "M5")
+
+
+def _fetch_binance(base_sym, tf_label, count):
+    pair = _BINANCE_MAP.get(base_sym)
+    if not pair:
+        return None
+    iv = {"M1": "1m", "M5": "5m", "M15": "15m", "M30": "30m", "H1": "1h", "H4": "4h"}.get(tf_label, "5m")
+    lim = min(max(int(count), 10), 500)
+    url = f"https://api.binance.com/api/v3/klines?symbol={pair}&interval={iv}&limit={lim}"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            rows = json.loads(resp.read().decode("utf-8"))
+        out = []
+        for r in rows:
+            out.append({
+                "time": int(r[0] // 1000),
+                "open": float(r[1]),
+                "high": float(r[2]),
+                "low": float(r[3]),
+                "close": float(r[4]),
+                "tick_volume": float(r[5]),
+            })
+        return out if out else None
+    except Exception:
+        return None
+
+
+def _fetch_yahoo(base_sym, tf_label, count):
+    ticker = _YAHOO_MAP.get(base_sym)
+    if not ticker:
+        return None
+    iv_map = {
+        "M1": ("1m", "1d"),
+        "M5": ("5m", "5d"),
+        "M15": ("15m", "5d"),
+        "M30": ("30m", "1mo"),
+        "H1": ("60m", "1mo"),
+        "H4": ("60m", "3mo"),
+    }
+    iv, rng = iv_map.get(tf_label, ("5m", "5d"))
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?interval={iv}&range={rng}"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        res = (data.get("chart") or {}).get("result") or []
+        if not res:
+            return None
+        ts_list = res[0].get("timestamp") or []
+        q = ((res[0].get("indicators") or {}).get("quote") or [{}])[0]
+        opens = q.get("open") or []
+        highs = q.get("high") or []
+        lows = q.get("low") or []
+        closes = q.get("close") or []
+        vols = q.get("volume") or []
+        out = []
+        for i in range(min(len(ts_list), len(closes))):
+            if opens[i] is None or highs[i] is None or lows[i] is None or closes[i] is None:
+                continue
+            out.append({
+                "time": int(ts_list[i]),
+                "open": float(opens[i]),
+                "high": float(highs[i]),
+                "low": float(lows[i]),
+                "close": float(closes[i]),
+                "tick_volume": float(vols[i] or 100.0) if i < len(vols) else 100.0,
+            })
+        return out[-int(count):] if out else None
+    except Exception:
+        return None
+
+
+def initialize(*args, **kwargs):
+    return True
+
+
+def last_error():
+    return (1, "Cloud Live Feed OK")
+
+
+def account_info():
+    return SimpleNamespace(
+        balance=10000.0,
+        equity=10000.0,
+        leverage=100,
+        currency="USD",
+        server="AKAMAI-CLOUD-FEED",
+    )
+
+
+def symbols_get():
+    return [SimpleNamespace(name=s) for s in _YAHOO_MAP.keys()]
+
+
+def symbol_select(symbol, enable=True):
+    return True
+
+
+def symbol_info(symbol):
+    base = _norm_sym(symbol)
+    digits = _DIGITS_MAP.get(base, 2)
+    pt = 10.0 ** (-digits)
+    return SimpleNamespace(
+        name=base,
+        point=pt,
+        digits=digits,
+        trade_tick_value=1.0,
+        trade_tick_size=pt,
+        trade_contract_size=100.0 if base == "XAUUSD" else 1.0,
+        volume_min=0.01,
+        volume_max=100.0,
+        volume_step=0.01,
+        visible=True,
+    )
+
+
+def copy_rates_from_pos(symbol, timeframe, start_pos=0, count=100):
+    base = _norm_sym(symbol)
+    tf_label = _tf_to_str(timeframe)
+    key = (base, tf_label)
+    now = time.time()
+    with _cache_lock:
+        cached = _rates_cache.get(key)
+        if cached and (now - cached[0]) < 15.0 and len(cached[1]) >= min(count, 30):
+            arr = cached[1]
+            return _RatesArray(arr._rows[-int(count):])
+
+    if base == "XAUUSD":
+        if os.environ.get("BINANCE_GOLD", "").strip().lower() in ("1", "true", "yes"):
+            _BINANCE_MAP["XAUUSD"] = "PAXGUSDT"
+            rows = _fetch_binance("XAUUSD", tf_label, max(count, 120)) or _fetch_yahoo("XAUUSD", tf_label, max(count, 120))
+        else:
+            rows = _fetch_yahoo("XAUUSD", tf_label, max(count, 120))
+            if not rows:
+                _BINANCE_MAP["XAUUSD"] = "PAXGUSDT"
+                rows = _fetch_binance("XAUUSD", tf_label, max(count, 120))
+    else:
+        rows = _fetch_binance(base, tf_label, max(count, 120)) or _fetch_yahoo(base, tf_label, max(count, 120))
+    if not rows:
+        return None
+    arr = _RatesArray(rows)
+    with _cache_lock:
+        _rates_cache[key] = (now, arr)
+    return _RatesArray(rows[-int(count):])
+
+
+def symbol_info_tick(symbol):
+    base = _norm_sym(symbol)
+    now = time.time()
+    with _cache_lock:
+        cached = _tick_cache.get(base)
+        if cached and (now - cached[0]) < 4.0:
+            return cached[1]
+
+    rates = copy_rates_from_pos(base, TIMEFRAME_M1, 0, 5)
+    if not rates or len(rates) == 0:
+        return None
+    last_px = float(rates[-1]["close"])
+    digits = _DIGITS_MAP.get(base, 2)
+    half_spread = 0.15 if base == "XAUUSD" else (last_px * 0.0001)
+    tick = SimpleNamespace(
+        bid=round(last_px - half_spread, digits),
+        ask=round(last_px + half_spread, digits),
+        time=int(now),
+    )
+    with _cache_lock:
+        _tick_cache[base] = (now, tick)
+    return tick

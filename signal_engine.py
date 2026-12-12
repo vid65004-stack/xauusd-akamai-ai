@@ -1,0 +1,536 @@
+"""
+Signal engine: Python port of VIDD_XAUUSD_M1_MultiConcept_Scalper_V2_11.mq5.
+Signal-only: this module never places orders.
+
+Input lists are CLOSED bars, oldest first, so [-1] is the EA's shift 1
+and [-2] is the EA's shift 2.
+"""
+import math
+from dataclasses import dataclass
+
+
+@dataclass
+class Settings:
+    # Exits (XAUUSD fixed distances: SL $12 | TP1 $10 | TP2 $15 | TP3 $20)
+    sl_atr: float = 2.5
+    min_sl_dist: float = 12.00   # SL = 12.00 points on XAUUSD
+    tp_atr: float = 2.083333     # TP1 = 10.00 points
+    tp2_atr: float = 3.125       # TP2 = 15.00 points
+    tp3_atr: float = 4.166667    # TP3 = 20.00 points
+    atr_period: int = 14
+    min_atr: float = 0.15        # allow all 24h sessions (Asian/London/NY), block dead market
+    max_atr: float = 15.00       # M5 normal session ATR cap
+    news_max_atr: float = 30.00  # widened M5 ATR cap during High-Impact news releases
+    # Quality, Anti-Chase & Volume Filters
+    min_body_ratio: float = 0.40      # require >=40% strong candle body (filters Doji/wicks)
+    max_candle_atr: float = 2.0       # block giant overextended spike candles (> 2.0x ATR)
+    max_ema_dist_atr: float = 1.2     # anti-chase: entry must be within 1.2x ATR of EMA(9)
+    volume_period: int = 20           # compare current tick_volume vs prior 20 bars
+    min_volume_ratio: float = 1.1     # require tick_volume >= 1.1x 20-bar average
+    # Multi-concept engine
+    w_pullback: int = 2
+    w_breakout: int = 2
+    breakout_bars: int = 10
+    w_sar: int = 2
+    w_rsi: int = 1
+    w_htf: int = 1
+    w_macd: int = 2
+    w_bpr: int = 3               # BPR (Balanced Price Range) scalping weight
+    w_ob: int = 3                # SMC Order Block retest weight
+    w_sweep: int = 3             # SMC Liquidity Sweep (Stop Hunt) weight
+    w_fvg: int = 2               # SMC Fair Value Gap (FVG) retest weight
+    bpr_lookback: int = 30       # scan last 30 bars for FVG / BPR / OB
+    min_score: int = 6           # strong confluence for clear BUY or SELL spots
+    min_concepts: int = 2        # require >=2 independent triggers
+    score_edge: int = 3          # clear lead over opposite side
+    require_htf_align: bool = True   # trend-following: Uptrend -> BUY only, Downtrend -> SELL only
+    cooldown_bars: int = 10      # wait 10 M1 bars (10 minutes) between signals
+    rsi_oversold: float = 35.0
+    rsi_overbought: float = 65.0
+    # Indicators
+    ema_fast: int = 9
+    ema_slow: int = 21
+    rsi_period: int = 14
+    sar_step: float = 0.02
+    sar_max: float = 0.20
+    htf_ema_fast: int = 20
+    htf_ema_slow: int = 50
+    macd_fast: int = 12
+    macd_slow: int = 26
+    macd_signal: int = 9
+    # Money management (position sizing only)
+    risk_pct: float = 1.0
+
+
+# ---------------- indicators ----------------
+
+def ema(v, n):
+    k = 2.0 / (n + 1)
+    out = [v[0]]
+    for x in v[1:]:
+        out.append(x * k + out[-1] * (1 - k))
+    return out
+
+
+def rsi(c, n):
+    out = [50.0] * len(c)
+    ag = al = 0.0
+    for i in range(1, len(c)):
+        d = c[i] - c[i - 1]
+        g, lo = max(d, 0.0), max(-d, 0.0)
+        if i <= n:
+            ag += g / n
+            al += lo / n
+            if i < n:
+                continue
+        else:
+            ag = (ag * (n - 1) + g) / n
+            al = (al * (n - 1) + lo) / n
+        out[i] = 100.0 if al == 0 else 100.0 - 100.0 / (1.0 + ag / al)
+    return out
+
+
+def atr(h, l, c, n):
+    tr = [h[0] - l[0]]
+    for i in range(1, len(c)):
+        tr.append(max(h[i] - l[i], abs(h[i] - c[i - 1]), abs(l[i] - c[i - 1])))
+    out = [0.0] * len(tr)
+    out[n - 1] = sum(tr[:n]) / n
+    for i in range(n, len(tr)):
+        out[i] = (out[i - 1] * (n - 1) + tr[i]) / n
+    return out
+
+
+def parabolic_sar(h, l, step, mx):
+    sar = [l[0]] * len(h)
+    up, af, ep = True, step, h[0]
+    for i in range(1, len(h)):
+        p2 = max(i - 2, 0)
+        if up:
+            sar[i] = min(sar[i - 1] + af * (ep - sar[i - 1]), l[i - 1], l[p2])
+            if l[i] < sar[i]:
+                up, sar[i], ep, af = False, ep, l[i], step
+            elif h[i] > ep:
+                ep, af = h[i], min(af + step, mx)
+        else:
+            sar[i] = max(sar[i - 1] + af * (ep - sar[i - 1]), h[i - 1], h[p2])
+            if h[i] > sar[i]:
+                up, sar[i], ep, af = True, ep, h[i], step
+            elif l[i] < ep:
+                ep, af = l[i], min(af + step, mx)
+    return sar
+
+
+def macd(c, fast, slow, sig):
+    line = [a - b for a, b in zip(ema(c, fast), ema(c, slow))]
+    return line, ema(line, sig)
+
+
+def htf_bias(htf, s):
+    """+1 bullish, -1 bearish, 0 neutral (EA concept C5)."""
+    c = htf["close"]
+    f, sl = ema(c, s.htf_ema_fast)[-1], ema(c, s.htf_ema_slow)[-1]
+    if f > sl and c[-1] > f:
+        return 1
+    if f < sl and c[-1] < f:
+        return -1
+    return 0
+
+
+def detect_bpr(h, l, lookback=30):
+    """Find newest Bullish BPR (Bearish FVG overlapped by later Bullish FVG) and Bearish BPR."""
+    n = len(h)
+    start = max(2, n - lookback)
+    bull_fvgs = []
+    bear_fvgs = []
+    for i in range(start, n - 1):
+        if l[i] > h[i - 2]:
+            bull_fvgs.append((i, h[i - 2], l[i]))
+        if h[i] < l[i - 2]:
+            bear_fvgs.append((i, h[i], l[i - 2]))
+
+    bull_bpr = None
+    for j, b_lo, b_hi in reversed(bull_fvgs):
+        for i, r_lo, r_hi in reversed(bear_fvgs):
+            if i < j:
+                ov_lo, ov_hi = max(b_lo, r_lo), min(b_hi, r_hi)
+                if ov_lo < ov_hi:
+                    bull_bpr = (ov_lo, ov_hi)
+                    break
+        if bull_bpr:
+            break
+
+    bear_bpr = None
+    for j, r_lo, r_hi in reversed(bear_fvgs):
+        for i, b_lo, b_hi in reversed(bull_fvgs):
+            if i < j:
+                ov_lo, ov_hi = max(b_lo, r_lo), min(b_hi, r_hi)
+                if ov_lo < ov_hi:
+                    bear_bpr = (ov_lo, ov_hi)
+                    break
+        if bear_bpr:
+            break
+
+    return bull_bpr, bear_bpr
+
+
+
+def detect_smc(o, h, l, c, lookback=30):
+    """Detect SMC Order Blocks, Unfilled FVGs, and Liquidity Sweeps."""
+    n = len(c)
+    start = max(2, n - lookback)
+    bull_ob = bear_ob = None
+    bull_fvg = bear_fvg = None
+
+    # Unfilled FVG & Order Block (last opposite candle before impulsive FVG move)
+    for i in range(n - 2, start - 1, -1):
+        if bull_fvg is None and l[i] > h[i - 2]:
+            if i + 1 >= n - 1 or min(l[i + 1:-1] or [l[i]]) > h[i - 2]:
+                bull_fvg = (h[i - 2], l[i])
+                if o is not None and c[i - 2] < o[i - 2]:
+                    bull_ob = (l[i - 2], o[i - 2])
+        if bear_fvg is None and h[i] < l[i - 2]:
+            if i + 1 >= n - 1 or max(h[i + 1:-1] or [h[i]]) < l[i - 2]:
+                bear_fvg = (h[i], l[i - 2])
+                if o is not None and c[i - 2] > o[i - 2]:
+                    bear_ob = (o[i - 2], h[i - 2])
+        if bull_fvg and bear_fvg:
+            break
+
+    # Liquidity Sweep (Stop Hunt): wick sweeps 10-bar high/low and closes back inside
+    sw_n = min(10, n - 2)
+    bull_sweep = bear_sweep = False
+    if sw_n >= 3:
+        prev_lo = min(l[-(sw_n + 1):-1])
+        prev_hi = max(h[-(sw_n + 1):-1])
+        bull_sweep = (l[-1] < prev_lo) and (c[-1] > prev_lo)
+        bear_sweep = (h[-1] > prev_hi) and (c[-1] < prev_hi)
+
+    return bull_ob, bear_ob, bull_fvg, bear_fvg, bull_sweep, bear_sweep
+
+
+
+
+def detect_ict_choch_combo(o, h, l, c, lookback=30):
+    """
+    Additive ICT/SMC Combo: Liquidity Sweep -> CHoCH -> FVG/OB Retest.
+    Returns (bull_combo, bear_combo, bull_note, bear_note).
+    """
+    n = len(c)
+    if n < 15:
+        return False, False, "", ""
+
+    start = max(6, n - lookback)
+    bull_combo = bear_combo = False
+    bull_note = bear_note = ""
+
+    # --- Bullish: Sweep Low -> Break above recent Swing High (CHoCH) -> Retest FVG/OB ---
+    sweep_idx = None
+    choch_lvl = None
+    for i in range(n - 3, start, -1):
+        prior_lo = min(l[max(0, i - 6):i])
+        if l[i] < prior_lo and c[i] > prior_lo:
+            # Find the local swing high just before/around the sweep to act as CHoCH level
+            choch_lvl = max(h[max(0, i - 5):i + 1])
+            sweep_idx = i
+            break
+
+    if sweep_idx is not None and choch_lvl is not None:
+        choch_idx = None
+        for j in range(sweep_idx + 1, n - 1):
+            if c[j] > choch_lvl:
+                choch_idx = j
+                break
+        if choch_idx is not None:
+            # Look for unfilled Bullish FVG or Bullish OB formed between sweep_idx and n-2
+            zones = []
+            for k in range(max(2, sweep_idx), n - 1):
+                if l[k] > h[k - 2]:
+                    # Unfilled up to bar n-2
+                    if k + 1 >= n - 1 or min(l[k + 1:-1] or [l[k]]) > h[k - 2]:
+                        zones.append(("FVG", h[k - 2], l[k]))
+                        if o is not None and c[k - 2] < o[k - 2]:
+                            zones.append(("OB", l[k - 2], o[k - 2]))
+            for z_type, z_lo, z_hi in reversed(zones):
+                if l[-1] <= z_hi and c[-1] >= z_lo:
+                    bull_combo = True
+                    bull_note = f"ICT Sweep+CHoCH+{z_type} (${z_lo:.2f}-${z_hi:.2f})"
+                    break
+
+    # --- Bearish: Sweep High -> Break below recent Swing Low (CHoCH) -> Retest FVG/OB ---
+    sweep_idx_b = None
+    choch_lvl_b = None
+    for i in range(n - 3, start, -1):
+        prior_hi = max(h[max(0, i - 6):i])
+        if h[i] > prior_hi and c[i] < prior_hi:
+            choch_lvl_b = min(l[max(0, i - 5):i + 1])
+            sweep_idx_b = i
+            break
+
+    if sweep_idx_b is not None and choch_lvl_b is not None:
+        choch_idx_b = None
+        for j in range(sweep_idx_b + 1, n - 1):
+            if c[j] < choch_lvl_b:
+                choch_idx_b = j
+                break
+        if choch_idx_b is not None:
+            zones_b = []
+            for k in range(max(2, sweep_idx_b), n - 1):
+                if h[k] < l[k - 2]:
+                    if k + 1 >= n - 1 or max(h[k + 1:-1] or [h[k]]) < l[k - 2]:
+                        zones_b.append(("FVG", h[k], l[k - 2]))
+                        if o is not None and c[k - 2] > o[k - 2]:
+                            zones_b.append(("OB", o[k - 2], h[k - 2]))
+            for z_type, z_lo, z_hi in reversed(zones_b):
+                if h[-1] >= z_lo and c[-1] <= z_hi:
+                    bear_combo = True
+                    bear_note = f"ICT Sweep+CHoCH+{z_type} (${z_lo:.2f}-${z_hi:.2f})"
+                    break
+
+    return bull_combo, bear_combo, bull_note, bear_note
+
+# ---------------- signal ----------------
+
+def evaluate(m1, htf, s, last_signal_ts=None, news_mode=False, m5=None, spread=None):
+    h, l, c = m1["high"], m1["low"], m1["close"]
+    o = m1.get("open")
+    bar_ts = m1.get("time")
+    a = atr(h, l, c, s.atr_period)[-1]
+    max_a = s.news_max_atr if news_mode else s.max_atr
+    bias = htf_bias(htf, s)
+    m5_bias = htf_bias(m5, s) if m5 is not None else bias
+
+    # 2. ATR volatility filter
+    if not (s.min_atr <= a <= max_a):
+        return {
+            "signal": "WAIT",
+            "atr": a,
+            "bull_score": 0,
+            "bear_score": 0,
+            "bull_triggers": 0,
+            "bear_triggers": 0,
+            "htf_bias": bias,
+            "reason": f"ATR {a:.2f} is outside {s.min_atr:.2f} to {max_a:.2f}.",
+        }
+
+    # 3. Cooldown filter
+    if not news_mode and last_signal_ts is not None and bar_ts is not None and s.cooldown_bars > 0:
+        elapsed_bars = (bar_ts - last_signal_ts) // 60
+        if 0 <= elapsed_bars < s.cooldown_bars:
+            rem = s.cooldown_bars - elapsed_bars
+            return {
+                "signal": "WAIT",
+                "atr": a,
+                "bull_score": 0,
+                "bear_score": 0,
+                "bull_triggers": 0,
+                "bear_triggers": 0,
+                "htf_bias": bias,
+                "reason": f"Cooldown active ({rem} M1 bar(s) left before next signal).",
+            }
+
+    # 4. Candle body momentum filter (skip Doji / long-wick indecision bars)
+    if o is not None and len(o) == len(c):
+        rng = h[-1] - l[-1]
+        body = abs(c[-1] - o[-1])
+        if rng > 0 and (body / rng) < s.min_body_ratio:
+            return {
+                "signal": "WAIT",
+                "atr": a,
+                "bull_score": 0,
+                "bear_score": 0,
+                "bull_triggers": 0,
+                "bear_triggers": 0,
+                "htf_bias": bias,
+                "reason": f"Weak candle body ({body / rng:.0%} < {s.min_body_ratio:.0%}) — Doji/wick filter.",
+            }
+
+    # 5. Tick Volume confirmation (require real market participation)
+    v = m1.get("volume")
+    if v is not None and len(v) > s.volume_period:
+        avg_vol = sum(v[-(s.volume_period + 1):-1]) / s.volume_period
+        if avg_vol > 0 and v[-1] < avg_vol * s.min_volume_ratio:
+            return {
+                "signal": "WAIT",
+                "atr": a,
+                "bull_score": 0,
+                "bear_score": 0,
+                "bull_triggers": 0,
+                "bear_triggers": 0,
+                "htf_bias": bias,
+                "reason": f"Low tick volume ({v[-1]:.0f} < 20-bar avg {avg_vol:.0f}).",
+            }
+
+    sc = {"bull": 0, "bear": 0}
+    tg = {"bull": 0, "bear": 0}
+    reasons = {"bull": [], "bear": []}
+    if bias:                                  # C5 adds its weight directly, as in the EA
+        side_k = "bull" if bias == 1 else "bear"
+        sc[side_k] += s.w_htf
+        reasons[side_k].append("H1+M15 Trend Aligned")
+
+    def vote(side, w, trigger, label=""):
+        if bias == (-1 if side == "bull" else 1):   # counter-trend: half weight, no trigger
+            w, trigger = w // 2, False
+        sc[side] += w
+        tg[side] += int(trigger)
+        if w > 0 and label:
+            reasons[side].append(label)
+
+    ef, es = ema(c, s.ema_fast), ema(c, s.ema_slow)
+    rs = rsi(c, s.rsi_period)
+    sar = parabolic_sar(h, l, s.sar_step, s.sar_max)
+
+    # C1: EMA trend pullback
+    zone = 0.25 * a
+    if ef[-1] > es[-1] and l[-1] <= ef[-1] + zone and c[-1] > ef[-1]:
+        vote("bull", s.w_pullback, True, "EMA(9/21) Pullback")
+    if ef[-1] < es[-1] and h[-1] >= ef[-1] - zone and c[-1] < ef[-1]:
+        vote("bear", s.w_pullback, True, "EMA(9/21) Pullback")
+
+    # C2: confirmed 2-bar breakout (anti-fakeout / stop-hunt filter)
+    n = s.breakout_bars
+    prev_hi = max(h[-(n + 2):-2])
+    prev_lo = min(l[-(n + 2):-2])
+    rng_last = max(h[-1] - l[-1], 1e-9)
+    if c[-2] > prev_hi and c[-1] > prev_hi and (h[-1] - c[-1]) <= 0.35 * rng_last:
+        vote("bull", s.w_breakout, True, "Confirmed 10-bar Breakout")
+    if c[-2] < prev_lo and c[-1] < prev_lo and (c[-1] - l[-1]) <= 0.35 * rng_last:
+        vote("bear", s.w_breakout, True, "Confirmed 10-bar Breakdown")
+
+    # C3: Parabolic SAR flip is a trigger, continuation gives half weight
+    bull_now, bull_prev = sar[-1] < c[-1], sar[-2] < c[-2]
+    bear_now, bear_prev = sar[-1] > c[-1], sar[-2] > c[-2]
+    if bull_now and not bull_prev:
+        vote("bull", s.w_sar, True, "Parabolic SAR Flip Up")
+    elif bull_now and bull_prev:
+        vote("bull", s.w_sar // 2, False, "SAR Uptrend")
+    if bear_now and not bear_prev:
+        vote("bear", s.w_sar, True, "Parabolic SAR Flip Down")
+    elif bear_now and bear_prev:
+        vote("bear", s.w_sar // 2, False, "SAR Downtrend")
+
+    # C4: RSI cross back out of oversold / overbought
+    if rs[-2] <= s.rsi_oversold and rs[-1] > s.rsi_oversold:
+        vote("bull", s.w_rsi, True, "RSI Oversold Cross")
+    if rs[-2] >= s.rsi_overbought and rs[-1] < s.rsi_overbought:
+        vote("bear", s.w_rsi, True, "RSI Overbought Cross")
+
+    # C6: MACD signal-line crossover
+    ml, sg = macd(c, s.macd_fast, s.macd_slow, s.macd_signal)
+    if ml[-2] <= sg[-2] and ml[-1] > sg[-1]:
+        vote("bull", s.w_macd, True, "MACD Bullish Cross")
+    if ml[-2] >= sg[-2] and ml[-1] < sg[-1]:
+        vote("bear", s.w_macd, True, "MACD Bearish Cross")
+
+    # C7: BPR (Balanced Price Range) Scalping — overlapping opposite FVGs retest
+    bull_bpr, bear_bpr = detect_bpr(h, l, s.bpr_lookback)
+    if bull_bpr is not None:
+        ov_lo, ov_hi = bull_bpr
+        if l[-1] <= ov_hi and c[-1] >= ov_lo:
+            vote("bull", s.w_bpr, True, f"BPR Bullish Zone (${ov_lo:.2f}-${ov_hi:.2f})")
+    if bear_bpr is not None:
+        ov_lo, ov_hi = bear_bpr
+        if h[-1] >= ov_lo and c[-1] <= ov_hi:
+            vote("bear", s.w_bpr, True, f"BPR Bearish Zone (${ov_lo:.2f}-${ov_hi:.2f})")
+
+    # C8-C10: Smart Money Concepts (Order Block, Liquidity Sweep, FVG Retest)
+    bull_ob, bear_ob, bull_fvg, bear_fvg, bull_sweep, bear_sweep = detect_smc(o, h, l, c, s.bpr_lookback)
+    if bull_ob is not None and l[-1] <= bull_ob[1] and c[-1] >= bull_ob[0]:
+        vote("bull", s.w_ob, True, f"SMC Bullish OB (${bull_ob[0]:.2f}-${bull_ob[1]:.2f})")
+    if bear_ob is not None and h[-1] >= bear_ob[0] and c[-1] <= bear_ob[1]:
+        vote("bear", s.w_ob, True, f"SMC Bearish OB (${bear_ob[0]:.2f}-${bear_ob[1]:.2f})")
+    if bull_sweep:
+        vote("bull", s.w_sweep, True, "SMC Liquidity Sweep (Low)")
+    if bear_sweep:
+        vote("bear", s.w_sweep, True, "SMC Liquidity Sweep (High)")
+    if bull_fvg is not None and l[-1] <= bull_fvg[1] and c[-1] >= bull_fvg[0]:
+        vote("bull", s.w_fvg, True, f"SMC Bullish FVG (${bull_fvg[0]:.2f}-${bull_fvg[1]:.2f})")
+    if bear_fvg is not None and h[-1] >= bear_fvg[0] and c[-1] <= bear_fvg[1]:
+        vote("bear", s.w_fvg, True, f"SMC Bearish FVG (${bear_fvg[0]:.2f}-${bear_fvg[1]:.2f})")
+
+    # C11: ICT Combo (Liquidity Sweep -> CHoCH -> FVG/OB Retest)
+    ict_bull, ict_bear, ict_bull_note, ict_bear_note = detect_ict_choch_combo(o, h, l, c, s.bpr_lookback)
+    if ict_bull:
+        vote("bull", 4, True, ict_bull_note)
+    if ict_bear:
+        vote("bear", 4, True, ict_bear_note)
+
+    # Decision: strong confluence, candle direction match, and M5 + M15 alignment
+    b, r = sc["bull"], sc["bear"]
+    htf_buy_ok = (not s.require_htf_align) or (bias == 1 and m5_bias == 1)
+    htf_sell_ok = (not s.require_htf_align) or (bias == -1 and m5_bias == -1)
+    bull_candle = (o is None) or (c[-1] >= o[-1])
+    bear_candle = (o is None) or (c[-1] <= o[-1])
+    not_spike = (h[-1] - l[-1]) <= s.max_candle_atr * a
+    buy_near_ema = (c[-1] - ef[-1]) <= s.max_ema_dist_atr * a
+    sell_near_ema = (ef[-1] - c[-1]) <= s.max_ema_dist_atr * a
+
+    buy = bull_candle and not_spike and buy_near_ema and htf_buy_ok and b >= s.min_score and tg["bull"] >= s.min_concepts and b - r >= s.score_edge
+    sell = bear_candle and not_spike and sell_near_ema and htf_sell_ok and r >= s.min_score and tg["bear"] >= s.min_concepts and r - b >= s.score_edge
+    signal = "BUY" if buy and not sell else "SELL" if sell and not buy else "WAIT"
+
+    if signal == "BUY":
+        why_list = reasons["bull"] + ["Strong Candle Body", "Tick Volume >= Avg"]
+        reason_str = f"Why BUY here: {' + '.join(why_list)} (Score {b} vs {r})."
+    elif signal == "SELL":
+        why_list = reasons["bear"] + ["Strong Candle Body", "Tick Volume >= Avg"]
+        reason_str = f"Why SELL here: {' + '.join(why_list)} (Score {r} vs {b})."
+    else:
+        reason_str = (
+            f"Bull {b} ({tg['bull']} triggers), Bear {r} ({tg['bear']} triggers). "
+            f"{'NEWS MODE' if news_mode else f'Needs {s.min_score}+ pts, {s.min_concepts}+ triggers & H1+M15 trend'}."
+        )
+
+    return {
+        "signal": signal,
+        "atr": a,
+        "bull_score": b,
+        "bear_score": r,
+        "bull_triggers": tg["bull"],
+        "bear_triggers": tg["bear"],
+        "htf_bias": bias,
+        "m5_bias": m5_bias,
+        "reason": reason_str,
+    }
+
+
+# ---------------- levels and sizing ----------------
+
+def levels(side, entry, a, s, digits):
+    sign = 1 if side == "BUY" else -1
+    if abs(s.min_sl_dist - 12.0) < 1e-6:
+        sl_dist, tp1_dist, tp2_dist, tp3_dist = 12.0, 10.0, 15.0, 20.0
+    else:
+        sl_dist = max(a * s.sl_atr, s.min_sl_dist)
+        tp1_dist = max(a * s.tp_atr, sl_dist * (s.tp_atr / s.sl_atr))
+        tp2_dist = max(a * s.tp2_atr, sl_dist * (s.tp2_atr / s.sl_atr))
+        tp3_dist = max(a * s.tp3_atr, sl_dist * (s.tp3_atr / s.sl_atr))
+    return {
+        "entry": round(entry, digits),
+        "sl": round(entry - sign * sl_dist, digits),
+        "tp1": round(entry + sign * tp1_dist, digits),
+        "tp2": round(entry + sign * tp2_dist, digits),
+        "tp3": round(entry + sign * tp3_dist, digits),
+    }
+
+
+def lot_size(equity, risk_pct, entry, sl, contract_size, vmin, vmax, vstep):
+    """Lots that risk about risk_pct of equity. Returns (lots, actual_risk_pct)."""
+    loss_per_lot = abs(entry - sl) * contract_size
+    if loss_per_lot <= 0 or equity <= 0:
+        return 0.0, 0.0
+    raw = equity * risk_pct / 100.0 / loss_per_lot
+    lots = math.floor(raw / vstep + 1e-9) * vstep
+    lots = min(vmax, max(vmin, lots))
+    actual = lots * loss_per_lot / equity * 100.0
+    return round(lots, 2), round(actual, 2)
+
+def btc_settings():
+    """Settings tuned for BTCUSD M1 scalping (higher ATR and $50 minimum SL floor)."""
+    return Settings(
+        min_atr=5.0,
+        max_atr=500.0,
+        news_max_atr=1000.0,
+        min_sl_dist=50.0,
+    )

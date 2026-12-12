@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.auth_secret
+users.json
+payment_requests.json
+news_cache.json
+track_record.json
+news_signal_pro_state.json
+daily_journal_pro.json
+daily_signal_journal.json
+*.log
+.auth_secret
+daily_signal_journal.json
