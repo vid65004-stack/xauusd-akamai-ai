@@ -3500,8 +3500,13 @@
     acWrap.innerHTML = `
       <div style="display:flex;gap:8px;align-items:stretch;flex-wrap:wrap;">
         <button id="acAnalyzeBtn" type="button" style="flex:1;min-width:190px;padding:13px 18px;border:0;border-radius:12px;background:linear-gradient(90deg,#facc15,#eab308);color:#090d16;font-weight:900;font-size:0.98rem;cursor:pointer;box-shadow:0 6px 20px rgba(250,204,21,0.25);">
-          ⚡ Analyze Charts
+          ⚡ Analyze Charts (6-AI Fast Deep)
         </button>
+
+        <select id="acSpeedMode" style="padding:0 12px;border-radius:12px;background:#111b2e;border:1px solid rgba(250,204,21,0.35);color:#fde047;font-size:0.78rem;font-weight:800;cursor:pointer;">
+          <option value="fast" selected>⚡ Fast Deep (2x)</option>
+          <option value="deep">🧠 Ultra Deep</option>
+        </select>
 
         <label style="display:inline-flex;align-items:center;gap:6px;padding:0 14px;border-radius:12px;background:#111b2e;border:1px solid rgba(148,163,184,0.28);color:#cbd5e1;font-size:0.8rem;font-weight:700;cursor:pointer;">
           📸 Chart Image
@@ -3573,10 +3578,13 @@
       const card = document.getElementById("acResultCard");
       const tfCode = "M15";
       const symCode = (curSym.label || "XAUUSD").split(" ")[0].toUpperCase();
+      const speedEl = document.getElementById("acSpeedMode");
+      const isFastMode = !speedEl || speedEl.value !== "deep";
+      const reqT0 = performance.now();
       btn.disabled = true;
-      btn.textContent = "⏳ Analyzing Live Charts...";
+      btn.textContent = isFastMode ? "⚡ Fast Deep Analyzing (6-AI)..." : "🧠 Ultra Deep Analyzing (6-AI)...";
       card.style.display = "block";
-      card.innerHTML = `<div style="color:#94a3b8;font-size:0.84rem;">⏳ Reading H1 Macro Bias & ${tfCode} Entry Trigger for ${symCode}...</div>`;
+      card.innerHTML = `<div style="color:#94a3b8;font-size:0.84rem;">⏳ Running 10-Pt Quant Indicators + 6-AI ${isFastMode ? "Fast Deep" : "Ultra Deep"} for ${symCode}...</div>`;
       try {
         const r = await fetch("/api/analyze_charts_pro", {
           method: "POST",
@@ -3588,8 +3596,9 @@
             chart_label: attachedChartLabel,
             image_base64: attachedChartB64,
             image_mime: attachedChartMime,
-            ai_model: "consensus-5",
-            use_ai: true
+            ai_model: "consensus-6",
+            use_ai: true,
+            fast_mode: isFastMode
           })
         });
         const d = await r.json();
@@ -3652,11 +3661,50 @@
             </div>
           </div>
 
+          ${(() => {
+            const ind = d.indicators || {};
+            const mix = d.ai_mix || {};
+            const models = Array.isArray(mix.models) ? mix.models : [];
+            const secElapsed = ((performance.now() - reqT0) / 1000).toFixed(1);
+            const cScore = ind.confluence_score != null ? `${ind.confluence_score}/${ind.confluence_max || 10}` : "—";
+            const indHtml = ind.structure ? `
+              <div style="margin-top:14px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+                  <span style="font-size:0.72rem;font-weight:800;color:#38bdf8;letter-spacing:0.05em;">— DEEP INDICATORS (10-PT CONFLUENCE: ${cScore})</span>
+                  <span style="font-size:0.7rem;color:#4ade80;font-weight:700;">⚡ ${secElapsed}s · ${isFastMode ? "Fast Deep" : "Ultra Deep"}</span>
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px;margin-top:8px;">
+                  <div style="padding:8px 10px;border-radius:8px;background:#080e1a;border:1px solid rgba(56,189,248,0.2);"><div style="font-size:0.65rem;color:#94a3b8;">STRUCTURE</div><div style="font-size:0.82rem;font-weight:800;color:#e2e8f0;">${ind.structure}</div></div>
+                  <div style="padding:8px 10px;border-radius:8px;background:#080e1a;border:1px solid rgba(56,189,248,0.2);"><div style="font-size:0.65rem;color:#94a3b8;">MACD (12,26,9)</div><div style="font-size:0.82rem;font-weight:800;color:${ind.macd_label === 'Bullish' ? '#4ade80' : '#fb7185'};">${ind.macd_label} (${ind.macd_hist >= 0 ? '+' : ''}${ind.macd_hist})</div></div>
+                  <div style="padding:8px 10px;border-radius:8px;background:#080e1a;border:1px solid rgba(56,189,248,0.2);"><div style="font-size:0.65rem;color:#94a3b8;">BOLLINGER (20,2)</div><div style="font-size:0.82rem;font-weight:800;color:#fde047;">${ind.bb_pct}% ${ind.bb_squeeze ? '• SQUEEZE' : ''}</div></div>
+                  <div style="padding:8px 10px;border-radius:8px;background:#080e1a;border:1px solid rgba(56,189,248,0.2);"><div style="font-size:0.65rem;color:#94a3b8;">STOCH RSI</div><div style="font-size:0.82rem;font-weight:800;color:#e2e8f0;">${ind.stoch_k} (${ind.stoch_label})</div></div>
+                  <div style="padding:8px 10px;border-radius:8px;background:#080e1a;border:1px solid rgba(56,189,248,0.2);"><div style="font-size:0.65rem;color:#94a3b8;">RSI / ADX (H1)</div><div style="font-size:0.82rem;font-weight:800;color:#e2e8f0;">M15 ${ind.rsi_m15} · ADX ${ind.adx_h1}</div></div>
+                  <div style="padding:8px 10px;border-radius:8px;background:#080e1a;border:1px solid rgba(56,189,248,0.2);"><div style="font-size:0.65rem;color:#94a3b8;">VOL · DXY</div><div style="font-size:0.82rem;font-weight:800;color:#e2e8f0;">${ind.vol_ratio}x · ${ind.dxy_bias}</div></div>
+                </div>
+              </div>` : "";
+            const aiHtml = models.length ? `
+              <div style="margin-top:14px;">
+                <div style="font-size:0.72rem;font-weight:800;color:#c084fc;letter-spacing:0.05em;">— 6-AI MIX CONSENSUS (${mix.summary || mix.chart_bias || ""})</div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;margin-top:8px;">
+                  ${models.map(m => {
+                    const b = String(m.chart_bias || "NEUTRAL").toUpperCase();
+                    const c = b === "BULLISH" ? "#4ade80" : (b === "BEARISH" ? "#fb7185" : "#fbbf24");
+                    return `<div style="padding:8px 10px;border-radius:8px;background:#080e1a;border:1px solid rgba(192,132,252,0.2);">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                        <span style="font-size:0.74rem;font-weight:800;color:#e2e8f0;">${m.model_label || "AI"}</span>
+                        <span style="font-size:0.68rem;font-weight:900;color:${c};">${b}</span>
+                      </div>
+                      <div style="font-size:0.7rem;color:#94a3b8;margin-top:3px;line-height:1.35;">${m.vision_note || m.pattern || ""}</div>
+                    </div>`;
+                  }).join("")}
+                </div>
+              </div>` : "";
+            return indHtml + aiHtml;
+          })()}
+
           <div style="margin-top:12px;font-size:0.76rem;color:#94a3b8;line-height:1.55;">
             ${(d.notes || []).map(n => `<div>${n}</div>`).join("")}
           </div>
-
-
 
           <div style="margin-top:14px;">
             <div style="font-size:0.72rem;font-weight:800;color:#facc15;letter-spacing:0.05em;">— WHY THIS PLAN</div>
@@ -3669,7 +3717,7 @@
         card.innerHTML = `<div style="color:#fca5a5;font-size:0.84rem;">⚠️ Cannot reach /api/analyze_charts_pro — make sure app.py is restarted.</div>`;
       } finally {
         btn.disabled = false;
-        btn.textContent = "⚡ Analyze Charts";
+        btn.textContent = "⚡ Analyze Charts (6-AI Fast Deep)";
       }
     }
 

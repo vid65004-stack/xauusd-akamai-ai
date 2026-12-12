@@ -158,7 +158,7 @@ def _batch_translate_gemini(items_to_trans, gemini_key):
         "Return ONLY valid JSON array of objects: [{\"idx\": 0, \"title_km\": \"...\", \"why_km\": \"...\"}, ...]\n\n"
         + "\n".join(prompt_lines)
     )
-    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
     payload = json.dumps({
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.2, "maxOutputTokens": 2048},

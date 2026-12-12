@@ -8,6 +8,24 @@ import os
 import sys
 import threading
 
+# Auto-load local .env file if present (never pushed to GitHub via .gitignore)
+_env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+if os.path.isfile(_env_path):
+    try:
+        with open(_env_path, "r", encoding="utf-8") as _ef:
+            for _line in _ef:
+                _s = _line.strip()
+                if not _s or _s.startswith("#") or "=" not in _s:
+                    continue
+                _k, _v = _s.split("=", 1)
+                _k = _k.strip()
+                _v = _v.strip().strip('"').strip("'")
+                if _k and _k not in os.environ:
+                    os.environ[_k] = _v
+    except Exception:
+        pass
+
+
 _force_cloud = (
     os.environ.get("FORCE_CLOUD_FEED", "").strip().lower() in ("1", "true", "yes")
     or "--cloud" in sys.argv

@@ -169,7 +169,7 @@ def _generate_ai_brief(gemini_api_key, macro, weighted, tech_bias, next_news_tit
         f"- Technical M15 Bias: {tech_bias}\n"
         f"- Next High-Impact USD Event: {next_news_title or 'None'}"
     )
-    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
     payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
     req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json", "x-goog-api-key": gemini_api_key.strip()}, method="POST")
     try:

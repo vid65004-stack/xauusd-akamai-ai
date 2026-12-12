@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.request
 
 GEMINI_API_KEY_MIX = os.getenv("GEMINI_API_KEY", "")
@@ -76,7 +77,7 @@ def _extract_json(txt):
     return {"chart_bias": bias, "pattern": "AI Price Action", "vision_note": txt[:200]}
 
 
-def _call_gemini(model_name, prompt, image_b64="", image_mime="image/png", custom_key=""):
+def _call_gemini(model_name, prompt, image_b64="", image_mime="image/png", custom_key="", fast_mode=True):
     shared_key, _, _ = _get_runtime_cfg()
     key = (custom_key or shared_key or "").strip()
     if not key:
@@ -86,25 +87,53 @@ def _call_gemini(model_name, prompt, image_b64="", image_mime="image/png", custo
         raw_b64 = image_b64.split(",", 1)[-1].strip()
         mime = (image_mime or "image/png").split(";")[0].strip()
         parts.append({"inline_data": {"mime_type": mime, "data": raw_b64}})
-    gen_cfg = {"temperature": 0.15, "maxOutputTokens": 220}
-    if "2.5-flash" in model_name:
-        gen_cfg["thinkingConfig"] = {"thinkingBudget": 512}
-    payload = json.dumps({
-        "contents": [{"parts": parts}],
-        "generationConfig": gen_cfg,
-    }).encode("utf-8")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={key}"
-    try:
-        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(req, timeout=9) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-        txt = body["candidates"][0]["content"]["parts"][0]["text"]
-        return _extract_json(txt)
-    except Exception:
-        return None
+    candidates = [model_name]
+    if "pro" in model_name:
+        candidates = ["gemini-2.5-pro", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
+    elif "flash" in model_name:
+        candidates = ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
+
+    for cand in candidates:
+        gen_cfg = {
+            "temperature": 0.1 if fast_mode else 0.15,
+            "maxOutputTokens": 320 if fast_mode else 480,
+            "responseMimeType": "application/json",
+        }
+        if "2.5-flash" in cand or "3.5-flash" in cand:
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 384 if fast_mode else 1024}
+        elif "2.5-pro" in cand:
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 512 if fast_mode else 2048}
+
+        for use_thinking in (True, False):
+            cfg = dict(gen_cfg)
+            if not use_thinking:
+                cfg.pop("thinkingConfig", None)
+            payload = json.dumps({
+                "contents": [{"parts": parts}],
+                "generationConfig": cfg,
+            }).encode("utf-8")
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent?key={key}"
+            try:
+                req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+                with urllib.request.urlopen(req, timeout=(5.5 if fast_mode else 10.0)) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+                c_parts = body["candidates"][0]["content"]["parts"]
+                txt = "".join(p.get("text", "") for p in c_parts if not p.get("thought"))
+                if not txt and c_parts:
+                    txt = c_parts[-1].get("text", "")
+                parsed = _extract_json(txt)
+                if parsed:
+                    return parsed
+            except urllib.error.HTTPError as he:
+                if he.code == 400 and use_thinking:
+                    continue
+                break
+            except Exception:
+                break
+    return None
 
 
-def _call_openai_compat(url, api_key, model_name, prompt, image_b64="", image_mime="image/png"):
+def _call_openai_compat(url, api_key, model_name, prompt, image_b64="", image_mime="image/png", fast_mode=True):
     if not api_key:
         return None
     if image_b64 and ("openai.com" in url or "gpt-4" in model_name):
@@ -121,75 +150,79 @@ def _call_openai_compat(url, api_key, model_name, prompt, image_b64="", image_mi
         "model": model_name,
         "messages": [{"role": "user", "content": user_content}],
         "temperature": 0.2,
-        "max_tokens": 200,
+        "max_tokens": 320 if fast_mode else 480,
     }).encode("utf-8")
     try:
         req = urllib.request.Request(
             url,
             data=payload,
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}", "HTTP-Referer": "https://xauusd-akamai-ai.onrender.com", "X-Title": "AKAMAI AI SIGNAL"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=9) as resp:
+        with urllib.request.urlopen(req, timeout=(4.0 if fast_mode else 11.0)) as resp:
             body = json.loads(resp.read().decode("utf-8"))
-        txt = body["choices"][0]["message"]["content"]
+        msg = body["choices"][0]["message"]
+        txt = (msg.get("content") or msg.get("reasoning") or msg.get("reasoning_content") or "")
         return _extract_json(txt)
     except Exception:
         return None
 
 
-def _call_openrouter_free(candidates, prompt, custom_key=""):
+def _call_openrouter_free(candidates, prompt, custom_key="", fast_mode=True):
     _, shared_key, ai_url = _get_runtime_cfg()
     ai_key = (custom_key or shared_key or "").strip()
     if not ai_key:
         return None, "Gemini Free Fallback"
-    for m in candidates:
+    ordered = ["openrouter/free"] if fast_mode else (["openrouter/free"] + [m for m in candidates if m != "openrouter/free"])
+    for m in ordered:
         if not (m.endswith(":free") or m == "openrouter/free"):
             continue
-        res = _call_openai_compat(ai_url, ai_key, m, prompt)
+        res = _call_openai_compat(ai_url, ai_key, m, prompt, fast_mode=fast_mode)
         if res:
             return res, f"Free ({m})"
     return None, "Gemini Free Fallback"
 
 
-def _run_one(model_id, prompt, image_b64, image_mime, fallback_bias, fallback_note):
+def _run_one(model_id, prompt, image_b64, image_mime, fallback_bias, fallback_note, fast_mode=True):
     res = None
     label = AI_MODEL_LABELS.get(model_id, "Gemini 2.5 Flash")
     mode = "Free AI"
 
     if model_id == "gemini-2.5-flash":
-        res = _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime)
+        res = _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime, fast_mode=fast_mode)
     elif model_id == "gemini-2.5-pro":
-        res = _call_gemini("gemini-2.5-pro", prompt, image_b64, image_mime)
+        res = _call_gemini("gemini-2.5-pro", prompt, image_b64, image_mime, fast_mode=fast_mode)
         if not res:
-            res = _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime)
+            res = _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime, fast_mode=fast_mode)
             mode = "Flash Free Fallback"
     elif model_id == "openai-gpt":
         k_gpt = _get_env_or_main("OPENAI_API_KEY", "CHATGPT_API_KEY", "GPT_API_KEY")
         k_gh = _get_env_or_main("GITHUB_TOKEN", "GH_TOKEN")
         gpt_model = _get_env_or_main("OPENAI_MODEL") or "gpt-4o-mini"
         if k_gpt:
-            res = _call_openai_compat("https://api.openai.com/v1/chat/completions", k_gpt, gpt_model, prompt, image_b64, image_mime)
+            res = _call_openai_compat("https://api.openai.com/v1/chat/completions", k_gpt, gpt_model, prompt, image_b64, image_mime, fast_mode=fast_mode)
             mode = f"OpenAI ({gpt_model})"
         if not res and k_gh:
-            res = _call_openai_compat("https://models.inference.ai.azure.com/chat/completions", k_gh, gpt_model, prompt, image_b64, image_mime)
-            mode = f"GitHub Free ({gpt_model})"
+            gh_model = gpt_model if "/" in gpt_model else f"openai/{gpt_model}"
+            res = _call_openai_compat("https://models.github.ai/inference/chat/completions", k_gh, gh_model, prompt, image_b64, image_mime, fast_mode=fast_mode)
+            if res:
+                mode = f"GitHub Free ({gh_model})"
         if not res:
-            res, mode = _call_openrouter_free(["openai/gpt-oss-120b:free", "openrouter/free"], prompt)
+            res, mode = _call_openrouter_free(["openai/gpt-oss-120b:free", "openrouter/free"], prompt, fast_mode=fast_mode)
         if not res:
-            res = _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime)
+            res = _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime, fast_mode=fast_mode)
     elif model_id == "deepseek-free":
-        res, mode = _call_openrouter_free(["deepseek/deepseek-r1:free", "openrouter/free"], prompt)
+        res, mode = _call_openrouter_free(["deepseek/deepseek-r1:free", "openrouter/free"], prompt, fast_mode=fast_mode)
         if not res:
-            res = _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime)
+            res = _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime, fast_mode=fast_mode)
     elif model_id == "qwen-free":
-        res, mode = _call_openrouter_free(["qwen/qwen-2.5-72b-instruct:free", "qwen/qwen3-235b-a22b:free", "openrouter/free"], prompt)
+        res, mode = _call_openrouter_free(["qwen/qwen-2.5-72b-instruct:free", "qwen/qwen3-235b-a22b:free", "openrouter/free"], prompt, fast_mode=fast_mode)
         if not res:
-            res = _call_gemini("gemini-2.5-pro", prompt, image_b64, image_mime) or _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime)
+            res = _call_gemini("gemini-2.5-pro", prompt, image_b64, image_mime, fast_mode=fast_mode) or _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime, fast_mode=fast_mode)
     elif model_id == "llama-free":
-        res, mode = _call_openrouter_free(["meta-llama/llama-3.3-70b-instruct:free", "openrouter/free"], prompt)
+        res, mode = _call_openrouter_free(["meta-llama/llama-3.3-70b-instruct:free", "openrouter/free"], prompt, fast_mode=fast_mode)
         if not res:
-            res = _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime)
+            res = _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime, fast_mode=fast_mode)
 
     if not isinstance(res, dict):
         return {
@@ -212,7 +245,7 @@ def _run_one(model_id, prompt, image_b64, image_mime, fallback_bias, fallback_no
 _AI_MIX_FAST_CACHE = {}
 
 
-def analyze_market_mix(model_id, image_b64, image_mime, sym, tf_label, spot, h1_label, h1_adx, h1_rsi, recent_low, recent_high, indicators_ctx=""):
+def analyze_market_mix(model_id, image_b64, image_mime, sym, tf_label, spot, h1_label, h1_adx, h1_rsi, recent_low, recent_high, indicators_ctx="", fast_mode=True):
     model_id = (model_id or "consensus-6").strip().lower()
     if model_id not in AI_MODEL_LABELS:
         model_id = "consensus-6"
@@ -230,7 +263,8 @@ def analyze_market_mix(model_id, image_b64, image_mime, sym, tf_label, spot, h1_
         learning_note = ""
 
     import time as _t
-    cache_key = (model_id, sym, tf_label, round(float(spot or 0), 1), h1_label, bool(image_b64), indicators_ctx[:60])
+    cache_key = (model_id, sym, tf_label, round(float(spot or 0), 1), h1_label, bool(image_b64), indicators_ctx[:60], bool(fast_mode))
+    t0 = _t.time()
     now_t = _t.time()
     cached_res = _AI_MIX_FAST_CACHE.get(cache_key)
     if cached_res and (now_t - cached_res[0]) < 20.0:
@@ -266,17 +300,34 @@ def analyze_market_mix(model_id, image_b64, image_mime, sym, tf_label, spot, h1_
         ("qwen-free", "Focus on Institutional Trade Plan & liquidity."),
         ("llama-free", "Focus on Orderflow, Session Liquidity & Macro Confluence."),
     ]
+    from concurrent.futures import as_completed
     results = []
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        futs = [
-            ex.submit(_run_one, mid, base_prompt + " " + focus, image_b64, image_mime, fallback_bias, fallback_note)
-            for mid, focus in roles
-        ]
-        for fut in futs:
+    ex = ThreadPoolExecutor(max_workers=6)
+    fut_map = {
+        ex.submit(_run_one, mid, base_prompt + " " + focus, image_b64, image_mime, fallback_bias, fallback_note, fast_mode): mid
+        for mid, focus in roles
+    }
+    try:
+        for fut in as_completed(fut_map, timeout=(9.5 if fast_mode else 15.0)):
             try:
-                results.append(fut.result(timeout=10))
+                results.append(fut.result())
             except Exception:
                 pass
+    except Exception:
+        pass
+    finally:
+        ex.shutdown(wait=False)
+    done_labels = {r.get("model_label") for r in results}
+    for mid, _ in roles:
+        lbl = AI_MODEL_LABELS.get(mid, mid)
+        if lbl not in done_labels:
+            results.append({
+                "model_label": lbl,
+                "chart_bias": fallback_bias,
+                "pattern": "Fast Quant Sync",
+                "vision_note": fallback_note,
+                "mode": "Fast Sync",
+            })
 
     bull_v = sum(1 for r in results if r["chart_bias"] == "BULLISH")
     bear_v = sum(1 for r in results if r["chart_bias"] == "BEARISH")
@@ -289,6 +340,7 @@ def analyze_market_mix(model_id, image_b64, image_mime, sym, tf_label, spot, h1_
     else:
         maj = "NEUTRAL"
 
+    latency_ms = int((_t.time() - t0) * 1000)
     out_mix = {
         "chart_bias": maj,
         "pattern": f"{max(bull_v, bear_v, neut_v)}/{len(results)} Agree {maj}",
@@ -296,6 +348,8 @@ def analyze_market_mix(model_id, image_b64, image_mime, sym, tf_label, spot, h1_
         "vision_note": f"6-Model Vote → {bull_v} Bullish / {bear_v} Bearish / {neut_v} Neutral.",
         "summary": f"{max(bull_v, bear_v, neut_v)}/{len(results)} Agree {maj} ({bull_v} Bull / {bear_v} Bear / {neut_v} Neut)",
         "learning_note": learning_note,
+        "fast_mode": bool(fast_mode),
+        "latency_ms": latency_ms,
         "models": results,
         "breakdown": [f"• {r['model_label']} [{r['chart_bias']}]: {r['vision_note']}" for r in results],
     }
