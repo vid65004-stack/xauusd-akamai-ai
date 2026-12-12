@@ -1,4 +1,4 @@
-"""
+﻿"""
 Additive User Directory & Feature-Unlock Vault (user_vault_pro.py) for AKAMAI AI SIGNAL.
 - Stores clean, structured member records in `members_unlock.json` and `members_unlock.csv`
   (email, name, tg_username, tg_phone, login_method, approved, plan, requested_plan, unlocked_features).
@@ -118,22 +118,22 @@ def sync_member(
         vault[key] = rec
         _save_vault(vault)
 
-    if is_new and notify_new and bot_token and founder_chat_id:
+    if is_new and notify_new and os.getenv("NOTIFY_NEW_USER_TG", "0") == "1" and bot_token and founder_chat_id:
         _notify_new_member_async(rec, bot_token, founder_chat_id)
     return rec
 
 
 def _notify_new_member_async(rec, bot_token, founder_chat_id):
     msg = (
-        f"👤 <b>NEW USER REGISTERED</b>\n"
-        f"━━━━━━━━━━━━━━━\n"
-        f"• <b>Method:</b> {html.escape(rec.get('login_method', 'email').upper())}\n"
-        f"• <b>Name:</b> {html.escape(rec.get('name', '—'))}\n"
-        f"• <b>Email:</b> <code>{html.escape(rec.get('email') or '—')}</code>\n"
-        f"• <b>Telegram:</b> {html.escape(rec.get('tg_username') or '—')}\n"
-        f"• <b>Phone:</b> <code>{html.escape(rec.get('tg_phone') or '—')}</code>\n"
-        f"• <b>Time:</b> {html.escape(rec.get('created_at', ''))}\n"
-        f"━━━━━━━━━━━━━━━\n"
+        f"ðŸ‘¤ <b>NEW USER REGISTERED</b>\n"
+        f"â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”\n"
+        f"â€¢ <b>Method:</b> {html.escape(rec.get('login_method', 'email').upper())}\n"
+        f"â€¢ <b>Name:</b> {html.escape(rec.get('name', 'â€”'))}\n"
+        f"â€¢ <b>Email:</b> <code>{html.escape(rec.get('email') or 'â€”')}</code>\n"
+        f"â€¢ <b>Telegram:</b> {html.escape(rec.get('tg_username') or 'â€”')}\n"
+        f"â€¢ <b>Phone:</b> <code>{html.escape(rec.get('tg_phone') or 'â€”')}</code>\n"
+        f"â€¢ <b>Time:</b> {html.escape(rec.get('created_at', ''))}\n"
+        f"â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”\n"
         f"<i>Saved to members_unlock.json &amp; members_unlock.csv</i>"
     )
 
