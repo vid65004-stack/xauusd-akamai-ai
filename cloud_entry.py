@@ -164,6 +164,23 @@ def _boot_background():
             start_daily_journal_pro(_app_mod.state, _app_mod.lock)
         except Exception:
             pass
+        import MetaTrader5 as _mt5_chk
+        if getattr(_mt5_chk, "__name__", "") == "mt5_cloud_adapter" and hasattr(_mt5_chk, "warm_symbols_parallel"):
+            try:
+                _mt5_chk.warm_symbols_parallel(list(_app_mod.BROKER_SYMBOLS.values()), max_workers=6)
+            except Exception:
+                pass
+
+            def _cloud_warmer():
+                import time as _t
+                while True:
+                    _t.sleep(10)
+                    try:
+                        _mt5_chk.warm_symbols_parallel(list(_app_mod.BROKER_SYMBOLS.values()), max_workers=6)
+                    except Exception:
+                        pass
+
+            threading.Thread(target=_cloud_warmer, daemon=True).start()
         threading.Thread(target=_app_mod.scan_forever, daemon=True).start()
 
 

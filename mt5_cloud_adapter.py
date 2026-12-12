@@ -66,6 +66,7 @@ _DIGITS_MAP = {
 _cache_lock = threading.Lock()
 _rates_cache = {}   # (sym, tf) -> (ts, _RatesArray)
 _tick_cache = {}    # sym -> (ts, SimpleNamespace)
+_fail_cache = {}    # (sym, tf) -> ts
 
 
 class _ColumnProxy:
@@ -137,24 +138,27 @@ def _fetch_binance(base_sym, tf_label, count):
         return None
     iv = {"M1": "1m", "M5": "5m", "M15": "15m", "M30": "30m", "H1": "1h", "H4": "4h"}.get(tf_label, "5m")
     lim = min(max(int(count), 10), 500)
-    url = f"https://api.binance.com/api/v3/klines?symbol={pair}&interval={iv}&limit={lim}"
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            rows = json.loads(resp.read().decode("utf-8"))
-        out = []
-        for r in rows:
-            out.append({
-                "time": int(r[0] // 1000),
-                "open": float(r[1]),
-                "high": float(r[2]),
-                "low": float(r[3]),
-                "close": float(r[4]),
-                "tick_volume": float(r[5]),
-            })
-        return out if out else None
-    except Exception:
-        return None
+    for host in ("https://data-api.binance.vision", "https://api.binance.com"):
+        url = f"{host}/api/v3/klines?symbol={pair}&interval={iv}&limit={lim}"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                rows = json.loads(resp.read().decode("utf-8"))
+            out = []
+            for r in rows:
+                out.append({
+                    "time": int(r[0] // 1000),
+                    "open": float(r[1]),
+                    "high": float(r[2]),
+                    "low": float(r[3]),
+                    "close": float(r[4]),
+                    "tick_volume": float(r[5]),
+                })
+            if out:
+                return out
+        except Exception:
+            continue
+    return None
 
 
 def _fetch_yahoo(base_sym, tf_label, count):
@@ -162,7 +166,7 @@ def _fetch_yahoo(base_sym, tf_label, count):
     if not ticker:
         return None
     iv_map = {
-        "M1": ("1m", "1d"),
+        "M1": ("1m", "5d"),
         "M5": ("5m", "5d"),
         "M15": ("15m", "5d"),
         "M30": ("30m", "1mo"),
@@ -173,7 +177,7 @@ def _fetch_yahoo(base_sym, tf_label, count):
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?interval={iv}&range={rng}"
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=8) as resp:
+        with urllib.request.urlopen(req, timeout=4) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         res = (data.get("chart") or {}).get("result") or []
         if not res:
@@ -314,6 +318,11 @@ def copy_rates_from_pos(symbol, timeframe, start_pos=0, count=100):
         if cached and (now - cached[0]) < 15.0 and len(cached[1]) >= min(count, 30):
             arr = cached[1]
             return _RatesArray(arr._rows[-int(count):])
+        fail_ts = _fail_cache.get(key)
+        if fail_ts and (now - fail_ts) < 30.0:
+            if cached:
+                return _RatesArray(cached[1]._rows[-int(count):])
+            return None
 
     if base == "XAUUSD":
         if os.environ.get("BINANCE_GOLD", "").strip().lower() in ("1", "true", "yes"):
@@ -327,6 +336,11 @@ def copy_rates_from_pos(symbol, timeframe, start_pos=0, count=100):
     else:
         rows = _fetch_binance(base, tf_label, max(count, 120)) or _fetch_yahoo(base, tf_label, max(count, 120))
     if not rows:
+        with _cache_lock:
+            _fail_cache[key] = now
+            cached = _rates_cache.get(key)
+        if cached:
+            return _RatesArray(cached[1]._rows[-int(count):])
         return None
     # Calibrate candle prices to live Swissquote/Spot MT5 quote so Futures/PAXG offset disappears
     if base in _SWISSQUOTE_MAP:
@@ -387,3 +401,20 @@ def symbol_info_tick(symbol):
     with _cache_lock:
         _tick_cache[base] = (now, tick)
     return tick
+
+
+def warm_symbols_parallel(symbols, max_workers=6):
+    from concurrent.futures import ThreadPoolExecutor
+    tfs = (TIMEFRAME_M1, TIMEFRAME_M5, TIMEFRAME_M15, TIMEFRAME_H1)
+
+    def _warm_one(sym):
+        try:
+            symbol_info_tick(sym)
+            for tf in tfs:
+                cnt = 1000 if tf == TIMEFRAME_M1 else (120 if tf == TIMEFRAME_H1 else 300)
+                copy_rates_from_pos(sym, tf, 0, cnt)
+        except Exception:
+            pass
+
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        list(pool.map(_warm_one, list(symbols)))
