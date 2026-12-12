@@ -755,6 +755,101 @@ def _check_spread_and_chop(sym, h1_adx, atr, is_dead):
 _TERMINAL_SETUP_LOCK = {}
 
 
+def _calc_session_vwap(candles, spot, atr_val, dec=2):
+    if not candles:
+        return round(spot, dec), "At VWAP", 0.0
+    last_ts = candles[-1].get("time") or 0
+    day_start = last_ts - (last_ts % 86400) if last_ts else 0
+    seg = [c for c in candles if (c.get("time") or 0) >= day_start] if day_start else candles[-24:]
+    if len(seg) < 4:
+        seg = candles[-24:]
+    pv = 0.0
+    vol_sum = 0.0
+    for c in seg:
+        tp = (c["high"] + c["low"] + c["close"]) / 3.0
+        v = max(float(c.get("tick_volume") or 1.0), 1.0)
+        pv += tp * v
+        vol_sum += v
+    vwap = round(pv / max(vol_sum, 1.0), dec)
+    dist = spot - vwap
+    if abs(dist) <= max(atr_val * 0.35, 1e-6):
+        lbl = "At VWAP Zone"
+    elif dist > 0:
+        lbl = "Above VWAP"
+    else:
+        lbl = "Below VWAP"
+    return vwap, lbl, round(dist, dec)
+
+
+def _calc_rsi_divergence(candles, closes, period=14):
+    if len(closes) < period + 20 or len(candles) < 24:
+        return "None"
+    seg_c = candles[-24:]
+    p1 = seg_c[:12]
+    p2 = seg_c[12:]
+    hi1 = max(c["high"] for c in p1)
+    hi2 = max(c["high"] for c in p2)
+    lo1 = min(c["low"] for c in p1)
+    lo2 = min(c["low"] for c in p2)
+    rsi1 = _rsi(closes[:-12], period)
+    rsi2 = _rsi(closes, period)
+    if hi2 > hi1 and rsi2 < (rsi1 - 2.0):
+        return "Bearish Divergence"
+    if lo2 < lo1 and rsi2 > (rsi1 + 2.0):
+        return "Bullish Divergence"
+    return "None"
+
+
+def _calc_pdh_pdl(h1_c, spot, atr_val, dec=2):
+    if not h1_c or len(h1_c) < 12:
+        return None, None, "Neutral"
+    last_ts = h1_c[-1].get("time") or 0
+    if last_ts:
+        cur_day = last_ts - (last_ts % 86400)
+        prev_day = cur_day - 86400
+        prev_bars = [c for c in h1_c if prev_day <= (c.get("time") or 0) < cur_day]
+    else:
+        prev_bars = []
+    if len(prev_bars) < 4:
+        prev_bars = h1_c[-36:-12] if len(h1_c) >= 36 else h1_c[:-6]
+    if not prev_bars:
+        return None, None, "Neutral"
+    pdh = round(max(c["high"] for c in prev_bars), dec)
+    pdl = round(min(c["low"] for c in prev_bars), dec)
+    tol = max(atr_val * 0.45, spot * 0.0008)
+    if abs(spot - pdh) <= tol:
+        status = "Near PDH Resistance"
+    elif abs(spot - pdl) <= tol:
+        status = "Near PDL Support"
+    elif spot > pdh:
+        status = "Above PDH Breakout"
+    elif spot < pdl:
+        status = "Below PDL Breakdown"
+    else:
+        status = "Inside PDH/PDL"
+    return pdh, pdl, status
+
+
+def _calc_candle_trigger(candles):
+    if len(candles) < 2:
+        return "Neutral"
+    prev_c = candles[-2]
+    cur = candles[-1]
+    rng = max(cur["high"] - cur["low"], 1e-6)
+    body = abs(cur["close"] - cur["open"])
+    upper_w = cur["high"] - max(cur["open"], cur["close"])
+    lower_w = min(cur["open"], cur["close"]) - cur["low"]
+    if cur["close"] > cur["open"] and prev_c["close"] < prev_c["open"] and cur["close"] >= prev_c["open"] and cur["open"] <= prev_c["close"]:
+        return "Bullish Engulfing"
+    if cur["close"] < cur["open"] and prev_c["close"] > prev_c["open"] and cur["close"] <= prev_c["open"] and cur["open"] >= prev_c["close"]:
+        return "Bearish Engulfing"
+    if (lower_w / rng) >= 0.55 and (body / rng) <= 0.35:
+        return "Bullish Pin Bar"
+    if (upper_w / rng) >= 0.55 and (body / rng) <= 0.35:
+        return "Bearish Pin Bar"
+    return "Neutral"
+
+
 def _calc_stoch_rsi(closes, period=14):
     if len(closes) < period + 6:
         return 50.0, "Neutral"
@@ -818,6 +913,8 @@ def _build_chart_terminal_signal(
     h1_closes = [c["close"] for c in h1_c]
     h1_e20 = _ema_series(h1_closes, 20)[-1]
     h1_e50 = _ema_series(h1_closes, 50)[-1]
+    h1_e200 = _ema_series(h1_closes, min(200, max(50, len(h1_closes))))[-1]
+    ema200_lbl = "Bullish (>EMA200)" if h1_closes[-1] >= h1_e200 else "Bearish (<EMA200)"
     h1_rsi = _rsi(h1_closes, 14)
     h1_adx = _calc_adx_simple(h1_c, 14)
 
@@ -866,6 +963,10 @@ def _build_chart_terminal_signal(
     bb_squeeze = bb_width_pct < 0.35
     stoch_k, stoch_lbl = _calc_stoch_rsi(m15_closes, 14)
     structure_lbl = _calc_market_structure(m15_c, 30)
+    vwap_px, vwap_lbl, vwap_dist = _calc_session_vwap(m15_c, spot, m15_atr, dec)
+    rsi_div = _calc_rsi_divergence(m15_c, m15_closes, 14)
+    pdh_px, pdl_px, pdh_status = _calc_pdh_pdl(h1_c, spot, m15_atr, dec)
+    candle_trig = _calc_candle_trigger(m15_c)
 
     side = "WAIT"
     if h1_bias == 1 and h1_adx >= 18 and (m15_e9 > m15_e21 or m15_closes[-1] > m15_e9) and m15_rsi < 75:
@@ -993,10 +1094,10 @@ def _build_chart_terminal_signal(
     dxy_bias, dxy_px = 0, None
     from concurrent.futures import ThreadPoolExecutor as _TPE
     ind_ctx = (
-        f"Structure {structure_lbl}, M15 MACD {macd_lbl} ({macd_hist:+.2f}), "
-        f"BB {bb_pct}% ({'Squeeze' if bb_squeeze else 'Normal'}), StochRSI {stoch_k:.0f} ({stoch_lbl}), "
-        f"EMA9 {m15_e9:.{dec}f} vs EMA21 {m15_e21:.{dec}f}, Vol {vol_ratio:.1f}x, "
-        f"ATR {m15_atr:.{dec}f}, Session {kz['session']}, "
+        f"Structure {structure_lbl}, H1 {ema200_lbl}, VWAP ${vwap_px:.{dec}f} ({vwap_lbl}), "
+        f"RSI Div {rsi_div}, Candle {candle_trig}, {pdh_status}, "
+        f"M15 MACD {macd_lbl} ({macd_hist:+.2f}), BB {bb_pct}% ({'Squeeze' if bb_squeeze else 'Normal'}), "
+        f"StochRSI {stoch_k:.0f} ({stoch_lbl}), Vol {vol_ratio:.1f}x, "
         f"Sniper {fvg_lbl or 'EMA Pullback'} @ ${fvg_px or pullback_zone:.{dec}f}"
     )
 
@@ -1033,22 +1134,37 @@ def _build_chart_terminal_signal(
     struct_ok = ("Bullish" in structure_lbl and (side == "BUY" or h1_bias == 1)) or ("Bearish" in structure_lbl and (side == "SELL" or h1_bias == -1))
     stoch_ok = (side == "BUY" and stoch_k < 80) or (side == "SELL" and stoch_k > 20) or (side == "WAIT" and 20 <= stoch_k <= 80)
     ema_ok = (h1_bias == 1 and m15_e9 > m15_e21) or (h1_bias == -1 and m15_e9 < m15_e21)
+    e200_ok = (side == "BUY" and h1_closes[-1] >= h1_e200) or (side == "SELL" and h1_closes[-1] <= h1_e200) or (side == "WAIT" and h1_bias != 0)
+    vwap_ok = (side == "BUY" and spot >= vwap_px - m15_atr * 0.4) or (side == "SELL" and spot <= vwap_px + m15_atr * 0.4) or (vwap_lbl == "At VWAP Zone")
+    div_ok = not ((side == "BUY" and rsi_div == "Bearish Divergence") or (side == "SELL" and rsi_div == "Bullish Divergence"))
+    pd_ok = not ((side == "BUY" and pdh_status == "Near PDH Resistance") or (side == "SELL" and pdh_status == "Near PDL Support"))
+    candle_ok = ("Bullish" in candle_trig and side == "BUY") or ("Bearish" in candle_trig and side == "SELL")
+
     conf_pts = sum([
         1 if h1_bias != 0 else 0,
         1 if h1_adx >= 20 else 0,
         1 if ema_ok else 0,
+        1 if e200_ok else 0,
+        1 if vwap_ok else 0,
         1 if ((side == "BUY" and macd_hist > 0) or (side == "SELL" and macd_hist < 0) or (side == "WAIT" and h1_bias != 0)) else 0,
         1 if (20 <= bb_pct <= 80 or bb_squeeze) else 0,
         1 if stoch_ok else 0,
+        1 if div_ok else 0,
         1 if vol_ratio >= 1.0 else 0,
         1 if fvg_px is not None else 0,
         1 if struct_ok else 0,
+        1 if pd_ok else 0,
+        1 if candle_ok else 0,
         1 if (kz["is_killzone"] or dxy_ok) else 0,
     ])
     notes.append(
-        f"📊 Deep Indicators ({conf_pts}/10): {structure_lbl} • MACD {macd_lbl} ({macd_hist:+.2f}) • "
-        f"BB {bb_pct}%{' (Squeeze)' if bb_squeeze else ''} • StochRSI {stoch_k:.0f} ({stoch_lbl}) • Vol {vol_ratio:.1f}x • M15 RSI {m15_rsi:.0f}."
+        f"📊 Deep Indicators ({conf_pts}/15): {structure_lbl} • {ema200_lbl} • VWAP ${vwap_px:,.{dec}f} ({vwap_lbl}) • "
+        f"MACD {macd_lbl} • BB {bb_pct}%{' (Squeeze)' if bb_squeeze else ''} • StochRSI {stoch_k:.0f} • Candle: {candle_trig}."
     )
+    if rsi_div != "None":
+        notes.append(f"⚠️ RSI Divergence: {rsi_div} — watch for fakeout/reversal.")
+    if pdh_px and pdl_px:
+        notes.append(f"🧲 Liquidity Levels: PDH ${pdh_px:,.{dec}f} / PDL ${pdl_px:,.{dec}f} ({pdh_status}).")
     if fvg_px:
         notes.append(f"🎯 Sniper Zone: {fvg_lbl} near ${fvg_px:,.{dec}f}.")
     if kz["asia_sweep"]:
@@ -1089,7 +1205,16 @@ def _build_chart_terminal_signal(
         "why_lines": why_lines,
         "indicators": {
             "confluence_score": conf_pts,
-            "confluence_max": 10,
+            "confluence_max": 15,
+            "vwap": vwap_px,
+            "vwap_label": vwap_lbl,
+            "ema200_h1": round(h1_e200, dec),
+            "ema200_label": ema200_lbl,
+            "rsi_divergence": rsi_div,
+            "pdh": pdh_px,
+            "pdl": pdl_px,
+            "pdh_pdl_status": pdh_status,
+            "candle_trigger": candle_trig,
             "structure": structure_lbl,
             "macd_label": macd_lbl,
             "macd_hist": round(macd_hist, dec),
