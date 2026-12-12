@@ -22,6 +22,34 @@ import urllib.request
 from email.message import EmailMessage
 from flask import Blueprint, jsonify, make_response, redirect, request
 
+try:
+    import user_vault_pro
+except Exception:
+    user_vault_pro = None
+
+
+def _sync_vault(key, u, method=None, notify_new=False):
+    if not user_vault_pro or not isinstance(u, dict):
+        return
+    try:
+        user_vault_pro.sync_member(
+            key,
+            email="" if key.startswith("tg:") else key,
+            name=u.get("name", ""),
+            tg_username=u.get("tg_username", ""),
+            tg_phone=u.get("tg_phone", ""),
+            login_method=method or u.get("login_method") or ("google" if u.get("google_verified") else "email"),
+            approved=bool(u.get("approved", False)),
+            plan=u.get("plan", "free"),
+            requested_plan=u.get("requested_plan", ""),
+            plan_features=PLAN_FEATURES,
+            notify_new=notify_new,
+            bot_token=TELEGRAM_BOT_TOKEN,
+            founder_chat_id=FOUNDER_TG_CHAT_ID,
+        )
+    except Exception:
+        pass
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 USERS_FILE = os.path.join(BASE_DIR, "users.json")
 PAY_FILE = os.path.join(BASE_DIR, "payment_requests.json")
@@ -430,6 +458,7 @@ def create_auth_blueprint():
             "created_at": int(time.time()),
         }
         _save_users(users)
+        _sync_vault(email, users[email], method="email", notify_new=True)
 
         exp = int(time.time()) + 30 * 86400
         tok = _sign_token(email, name, "user", exp)
@@ -626,6 +655,7 @@ def create_auth_blueprint():
                     u["name"] = name
             users[email] = u
             _save_users(users)
+            _sync_vault(email, u, method="google", notify_new=True)
             tok = _sign_token(email, u.get("name", name), u.get("role", "user"), int(time.time()) + 30 * 86400)
 
         resp = make_response(redirect("/"))
@@ -679,6 +709,7 @@ def create_auth_blueprint():
             u["tg_phone_digits"] = phone_digits
             users[tg_key] = u
             _save_users(users)
+        _sync_vault(tg_key, u, method="telegram", notify_new=True)
 
         role = u.get("role", "user")
         approved = bool(u.get("approved", False))
@@ -732,6 +763,19 @@ def create_auth_blueprint():
         pending_orders = [r for r in reversed(reqs) if r.get("status") == "pending_founder_approval"]
         return jsonify({"ok": True, "users": out, "pending_orders": pending_orders[:30]})
 
+    @bp.route("/api/auth/admin/export_members")
+    def api_auth_admin_export_members():
+        me = _current_user_state()
+        if not me or me.get("role") != "founder":
+            return jsonify({"ok": False, "error": "Dev · Founder access required."}), 403
+        if not user_vault_pro:
+            return jsonify({"ok": False, "error": "user_vault_pro not available."}), 500
+        csv_text = user_vault_pro.export_csv_text()
+        resp = make_response(csv_text)
+        resp.headers["Content-Type"] = "text/csv; charset=utf-8"
+        resp.headers["Content-Disposition"] = "attachment; filename=members_unlock.csv"
+        return resp
+
     @bp.route("/api/auth/admin/toggle", methods=["POST"])
     def api_auth_admin_toggle():
         me = _current_user_state()
@@ -752,6 +796,7 @@ def create_auth_blueprint():
         if users[email].get("last_order"):
             users[email]["last_order"]["status"] = "approved" if approved else "locked"
         _save_users(users)
+        _sync_vault(email, users[email])
 
         reqs = _load_pay_requests()
         changed_req = False
