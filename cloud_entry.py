@@ -208,16 +208,23 @@ def _boot_background():
             _app_mod.refresh_news_if_needed = _traced_news
             _app_mod.scan_symbol = _traced_scan_sym
 
+        def _news_bg():
+            import time as _t
+            while True:
+                try:
+                    _app_mod.refresh_news_if_needed()
+                except Exception as _ne:
+                    _diag_info["scan_errors"].append(f"news:{_ne}")
+                _t.sleep(60)
+
+        threading.Thread(target=_news_bg, daemon=True).start()
+
         def _safe_scan_forever():
             import time as _t
             from concurrent.futures import ThreadPoolExecutor
             _diag_info["scan_started"] = True
             _crypto_first = ("BTC", "ETH", "SOL", "BNB", "XRP")
             while True:
-                try:
-                    _app_mod.refresh_news_if_needed()
-                except Exception as _ne:
-                    _diag_info["scan_errors"].append(f"news:{_ne}")
                 items = list(_app_mod.BROKER_SYMBOLS.items())
                 items.sort(key=lambda kv: (0 if kv[0] in _crypto_first else 1))
 
@@ -270,6 +277,28 @@ def _api_cloud_diag():
         "broker_symbols": dict(_app_mod.BROKER_SYMBOLS),
         "symbols": syms,
     })
+
+
+
+@app.route("/api/test_btc")
+def _api_test_btc():
+    from flask import jsonify
+    import time as _t
+    t0 = _t.time()
+    err = None
+    try:
+        _app_mod.scan_symbol("BTC", _app_mod.BROKER_SYMBOLS.get("BTC", "BTC"), _app_mod.SYMBOL_CFGS["BTC"])
+    except Exception as e:
+        err = repr(e)
+    with _app_mod.lock:
+        st = dict(_app_mod.state["symbols"].get("BTC") or {})
+    return jsonify({
+        "elapsed_s": round(_t.time() - t0, 2),
+        "err": err or st.get("error"),
+        "price": st.get("price"),
+        "last_ok": st.get("last_ok"),
+    })
+
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
