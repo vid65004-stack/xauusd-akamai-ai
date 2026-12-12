@@ -1,9 +1,9 @@
-"""
+﻿"""
 Additive Authentication & Dev/Founder Approval Blueprint (/api/auth/*) for AKAMAI AI SIGNAL.
-- Normal users register with approved=False (locked until Dev · Founder unlocks them).
+- Normal users register with approved=False (locked until Dev Â· Founder unlocks them).
 - Saves every checkout order in payment_requests.json + users.json and notifies Founder via Telegram
   with customer email, plan, amount, order ref, and exact features purchased.
-- Only the Dev · Founder account can view users/orders and unlock/lock user accounts.
+- Only the Dev Â· Founder account can view users/orders and unlock/lock user accounts.
 """
 import datetime
 import hashlib
@@ -35,13 +35,13 @@ FOUNDER_TG_CHAT_ID = os.getenv("FOUNDER_TELEGRAM_CHAT_ID", os.getenv("TELEGRAM_C
 
 PLAN_FEATURES = {
     "pro": [
-        "Analyze Charts (M15 · 4-AI Mix + Chart Vision)",
-        "Chart Analyzer (M15→M1 Limit Zones)",
+        "Analyze Charts (M15 Â· 4-AI Mix + Chart Vision)",
+        "Chart Analyzer (M15â†’M1 Limit Zones)",
         "Daily Signal Log CSV Export",
         "All Free Features",
     ],
     "vip": [
-        "K-SNR Auto Signal (M1–H4 A+ Sniper)",
+        "K-SNR Auto Signal (M1â€“H4 A+ Sniper)",
         "3-Stage USD News Signals (Sticky + Telegram)",
         "Macro DXY/US10Y Engine",
         "AI Market Chat (Khmer)",
@@ -114,9 +114,9 @@ def _send_otp_email(to_email, code, purpose):
     if not _smtp_ready():
         return False, "Email verification is not configured yet (set SMTP_EMAIL & SMTP_APP_PASSWORD)."
     subj_map = {
-        "register": f"AKAMAI AI SIGNAL • Your 5-Digit Verification Code: {code}",
-        "login": f"AKAMAI AI SIGNAL • Your 5-Digit Login Code: {code}",
-        "reset": f"AKAMAI AI SIGNAL • Password Reset Code: {code}",
+        "register": f"AKAMAI AI SIGNAL â€¢ Your 5-Digit Verification Code: {code}",
+        "login": f"AKAMAI AI SIGNAL â€¢ Your 5-Digit Login Code: {code}",
+        "reset": f"AKAMAI AI SIGNAL â€¢ Password Reset Code: {code}",
     }
     action_map = {
         "register": "complete your account registration",
@@ -124,7 +124,7 @@ def _send_otp_email(to_email, code, purpose):
         "reset": "reset your password",
     }
     msg = EmailMessage()
-    msg["Subject"] = subj_map.get(purpose, f"AKAMAI AI SIGNAL • Code: {code}")
+    msg["Subject"] = subj_map.get(purpose, f"AKAMAI AI SIGNAL â€¢ Code: {code}")
     msg["From"] = f"AKAMAI AI SIGNAL <{SMTP_EMAIL}>"
     msg["To"] = to_email
     msg.set_content(
@@ -159,18 +159,18 @@ def _notify_founder_payment_async(email, name, plan, billing, amount, ref, featu
     chat_id = (FOUNDER_TG_CHAT_ID or "").strip()
     if not token or not chat_id:
         return
-    feat_lines = "\n".join(f"  • {html.escape(f)}" for f in (features or []))
+    feat_lines = "\n".join(f"  â€¢ {html.escape(f)}" for f in (features or []))
     msg = (
-        f"💳 <b>NEW PAYMENT / PLAN ORDER</b>\n"
-        f"━━━━━━━━━━━━━━━\n"
-        f"• <b>User:</b> {html.escape(name)} (<code>{html.escape(email)}</code>)\n"
-        f"• <b>Plan:</b> {html.escape(plan.upper())} ({html.escape(billing)})\n"
-        f"• <b>Amount:</b> {html.escape(amount or '—')}\n"
-        f"• <b>Order Ref:</b> <code>{html.escape(ref or '—')}</code>\n"
-        f"• <b>Time:</b> {_now_kh_str()}\n"
-        f"• <b>Features Bought:</b>\n{feat_lines}\n"
-        f"━━━━━━━━━━━━━━━\n"
-        f"<i>Open Website → Users (Founder) to verify payment &amp; unlock {html.escape(plan.upper())}.</i>"
+        f"ðŸ’³ <b>NEW PAYMENT / PLAN ORDER</b>\n"
+        f"â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”\n"
+        f"â€¢ <b>User:</b> {html.escape(name)} (<code>{html.escape(email)}</code>)\n"
+        f"â€¢ <b>Plan:</b> {html.escape(plan.upper())} ({html.escape(billing)})\n"
+        f"â€¢ <b>Amount:</b> {html.escape(amount or 'â€”')}\n"
+        f"â€¢ <b>Order Ref:</b> <code>{html.escape(ref or 'â€”')}</code>\n"
+        f"â€¢ <b>Time:</b> {_now_kh_str()}\n"
+        f"â€¢ <b>Features Bought:</b>\n{feat_lines}\n"
+        f"â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”\n"
+        f"<i>Open Website â†’ Users (Founder) to verify payment &amp; unlock {html.escape(plan.upper())}.</i>"
     )
 
     def _worker():
@@ -316,7 +316,7 @@ def _current_user_state():
     if not sess:
         return None
     if sess["role"] == "founder" and sess["email"] == FOUNDER_EMAIL:
-        return {"email": sess["email"], "name": "Dev · Founder", "role": "founder", "approved": True, "plan": "premium", "requested_plan": "premium"}
+        return {"email": sess["email"], "name": "Dev Â· Founder", "role": "founder", "approved": True, "plan": "premium", "requested_plan": "premium"}
     users = _load_users()
     u = users.get(sess["email"])
     if not u:
@@ -360,13 +360,13 @@ def create_auth_blueprint():
             return jsonify({
                 "ok": False,
                 "need_custom_bot": True,
-                "error": "មានតែ Founder ទេដែលប្រើ Bot របស់ប្រព័ន្ធបាន! សូមបញ្ចូល Telegram Bot Token និង Chat ID ផ្ទាល់ខ្លួនរបស់អ្នកដើម្បី Test។",
+                "error": "áž˜áž¶áž“ážáŸ‚ Founder áž‘áŸážŠáŸ‚áž›áž”áŸ’ážšáž¾ Bot ážšáž”ážŸáŸ‹áž”áŸ’ážšáž–áŸáž“áŸ’áž’áž”áž¶áž“! ážŸáž¼áž˜áž”áž‰áŸ’áž…áž¼áž› Telegram Bot Token áž“áž·áž„ Chat ID áž•áŸ’áž‘áž¶áž›áŸ‹ážáŸ’áž›áž½áž“ážšáž”ážŸáŸ‹áž¢áŸ’áž“áž€ážŠáž¾áž˜áŸ’áž”áž¸ TestáŸ”",
             }), 403
 
         ok, err = _send_custom_telegram(
             bot_token,
             chat_id,
-            "✅ <b>AKAMAI AI SIGNAL</b>: Personal Telegram bot connected successfully!",
+            "âœ… <b>AKAMAI AI SIGNAL</b>: Personal Telegram bot connected successfully!",
         )
         if ok and user:
             users = _load_users()
@@ -402,7 +402,7 @@ def create_auth_blueprint():
         if not email or "@" not in email or "." not in email.split("@")[-1]:
             return jsonify({"ok": False, "error": "Please enter a valid email address."}), 400
         if email == FOUNDER_EMAIL:
-            return jsonify({"ok": False, "error": "Reserved Dev · Founder email."}), 400
+            return jsonify({"ok": False, "error": "Reserved Dev Â· Founder email."}), 400
         if len(password) < 4:
             return jsonify({"ok": False, "error": "Password must be at least 4 characters."}), 400
 
@@ -425,7 +425,7 @@ def create_auth_blueprint():
             "name": name,
             "pw": _hash_pw(password),
             "role": "user",
-            "approved": False,  # Locked until Dev · Founder unlocks
+            "approved": False,  # Locked until Dev Â· Founder unlocks
             "email_verified": True,
             "created_at": int(time.time()),
         }
@@ -460,10 +460,10 @@ def create_auth_blueprint():
                 ok_otp, otp_err = _verify_otp(email, "login", otp)
                 if not ok_otp:
                     return jsonify({"ok": False, "error": otp_err}), 400
-            tok = _sign_token(FOUNDER_EMAIL, "Dev · Founder", "founder", int(time.time()) + ttl)
+            tok = _sign_token(FOUNDER_EMAIL, "Dev Â· Founder", "founder", int(time.time()) + ttl)
             resp = make_response(jsonify({
                 "ok": True,
-                "user": {"email": FOUNDER_EMAIL, "name": "Dev · Founder", "role": "founder", "approved": True},
+                "user": {"email": FOUNDER_EMAIL, "name": "Dev Â· Founder", "role": "founder", "approved": True},
             }))
             resp.set_cookie("akamai_session", tok, max_age=ttl if remember else None, httponly=True, samesite="Lax")
             return resp
@@ -605,7 +605,7 @@ def create_auth_blueprint():
             return redirect("/?auth_err=google_oauth_error")
 
         if email == FOUNDER_EMAIL:
-            tok = _sign_token(FOUNDER_EMAIL, "Dev · Founder", "founder", int(time.time()) + 30 * 86400)
+            tok = _sign_token(FOUNDER_EMAIL, "Dev Â· Founder", "founder", int(time.time()) + 30 * 86400)
         else:
             users = _load_users()
             u = users.get(email)
@@ -643,7 +643,7 @@ def create_auth_blueprint():
     def api_auth_admin_users():
         me = _current_user_state()
         if not me or me.get("role") != "founder":
-            return jsonify({"ok": False, "error": "Dev · Founder access required."}), 403
+            return jsonify({"ok": False, "error": "Dev Â· Founder access required."}), 403
         users = _load_users()
         reqs = _load_pay_requests()
         latest_req_by_email = {}
@@ -676,7 +676,7 @@ def create_auth_blueprint():
     def api_auth_admin_toggle():
         me = _current_user_state()
         if not me or me.get("role") != "founder":
-            return jsonify({"ok": False, "error": "Only Dev · Founder can unlock users."}), 403
+            return jsonify({"ok": False, "error": "Only Dev Â· Founder can unlock users."}), 403
         data = request.get_json(silent=True) or {}
         email = (data.get("email") or "").strip().lower()
         approved = bool(data.get("approved", False))
@@ -748,7 +748,7 @@ def create_auth_blueprint():
                 "name": user_name,
                 "pw": _hash_pw(password),
                 "role": "user",
-                "approved": False,  # NEVER auto-unlock! Only Dev · Founder can unlock after receiving payment
+                "approved": False,  # NEVER auto-unlock! Only Dev Â· Founder can unlock after receiving payment
                 "plan": "free",
                 "requested_plan": plan,
                 "last_order": order_rec,
@@ -760,7 +760,7 @@ def create_auth_blueprint():
         reqs.append(order_rec)
         _save_pay_requests(reqs)
 
-        # Immediately notify Dev · Founder on Telegram with user & purchased features
+        # Immediately notify Dev Â· Founder on Telegram with user & purchased features
         _notify_founder_payment_async(email, user_name, plan, billing, amount, ref, features)
 
         return jsonify({"ok": True, "ref": ref, "approved": False})
