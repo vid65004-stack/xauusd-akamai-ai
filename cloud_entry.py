@@ -6,7 +6,10 @@ or FORCE_CLOUD_FEED=1 is set, boots background scanners once, and exposes `app`.
 """
 import os
 import sys
+import socket
 import threading
+
+socket.setdefaulttimeout(6.0)
 
 # Auto-load local .env file if present (never pushed to GitHub via .gitignore)
 _env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
@@ -59,7 +62,7 @@ if "__main__" not in sys.modules or not hasattr(sys.modules["__main__"], "send_t
 
 _started_pid = None
 _start_lock = threading.Lock()
-_diag_info = {"boot_pid": None, "scan_started": False, "warmer_started": False, "scan_errors": []}
+_diag_info = {"boot_pid": None, "scan_started": False, "warmer_started": False, "scan_stage": "init", "warmer_rounds": 0, "scan_rounds": 0, "scan_errors": []}
 
 
 def _register_all_12_symbols():
@@ -175,11 +178,35 @@ def _boot_background():
                 while True:
                     try:
                         _mt5_chk.warm_symbols_parallel(list(_app_mod.BROKER_SYMBOLS.values()), max_workers=6)
+                        _diag_info["warmer_rounds"] += 1
                     except Exception:
                         pass
                     _t.sleep(10)
 
             threading.Thread(target=_cloud_warmer, daemon=True).start()
+
+        if not getattr(_app_mod.scan_symbol, "_diag_wrapped", False):
+            _orig_scan_sym = _app_mod.scan_symbol
+            _orig_ref_news = _app_mod.refresh_news_if_needed
+
+            def _traced_news(*a, **kw):
+                _diag_info["scan_stage"] = "refresh_news"
+                try:
+                    return _orig_ref_news(*a, **kw)
+                finally:
+                    _diag_info["scan_stage"] = "after_news"
+
+            def _traced_scan_sym(sym_key, broker_sym, sym_cfg):
+                _diag_info["scan_stage"] = f"scan:{sym_key}"
+                try:
+                    return _orig_scan_sym(sym_key, broker_sym, sym_cfg)
+                finally:
+                    _diag_info["scan_rounds"] += 1
+                    _diag_info["scan_stage"] = f"done:{sym_key}"
+
+            _traced_scan_sym._diag_wrapped = True
+            _app_mod.refresh_news_if_needed = _traced_news
+            _app_mod.scan_symbol = _traced_scan_sym
 
         def _safe_scan_forever():
             import time as _t
