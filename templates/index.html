@@ -1980,16 +1980,6 @@
     .akamai-tab-pop {
       animation: akamaiFadeUp 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
     }
-
-    @media (prefers-reduced-motion: reduce) {
-      .topbar, .akamai-tw-bar, .product-nav, .akamai-mob-bar, .akamai-brand-title,
-      .akamai-svg-badge, .badge-z, .prod-tab.active::after, .sym-btn.active::after,
-      .akamai-tab-pop, .card::before, .panel::before, .akamai-tw-dot::after, .status-pill .dot::after {
-        animation: none !important;
-      }
-      .akamai-reveal { opacity: 1 !important; transform: none !important; transition: none !important; }
-      .card, .panel, .kpi, .box-item, .amd-card, button, .prod-tab, .sym-btn { transition: none !important; }
-    }
   
     /* === AKAMAI Splash & Feature Transition Curtain (Figma-style) === */
     #akamaiSplashOverlay {
@@ -2165,9 +2155,6 @@
       color: #93c5fd;
       letter-spacing: 0.08em;
       text-transform: uppercase;
-    }
-    @media (prefers-reduced-motion: reduce) {
-      #akamaiSplashOverlay, #akamaiFeatureWipe { display: none !important; }
     }
 
   </style>
@@ -7335,23 +7322,30 @@
   </script>
   <script>
 
-    // === AKAMAI Splash Opening & Feature-Jump Transition ===
+    // === AKAMAI Splash Opening & Feature-Jump Transition (iOS PWA Safe) ===
     (function initAkamaiSplashAndFeatureWipe() {
       const splash = document.getElementById("akamaiSplashOverlay");
-      if (splash) {
-        const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        if (reduced) {
-          splash.classList.add("akamai-splash-done");
-        } else {
-          setTimeout(() => splash.classList.add("akamai-sp-phase2"), 280);
-          setTimeout(() => splash.classList.add("akamai-sp-phase3"), 780);
-          setTimeout(() => splash.classList.add("akamai-splash-wipe"), 1580);
-          setTimeout(() => splash.classList.add("akamai-splash-done"), 2300);
-          splash.addEventListener("pointerdown", () => {
-            splash.classList.add("akamai-splash-wipe");
-            setTimeout(() => splash.classList.add("akamai-splash-done"), 680);
-          }, { once: true, passive: true });
-        }
+      function runSplashSequence() {
+        if (!splash) return;
+        splash.classList.remove("akamai-sp-phase2", "akamai-sp-phase3", "akamai-splash-wipe", "akamai-splash-done");
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            setTimeout(() => splash.classList.add("akamai-sp-phase2"), 180);
+            setTimeout(() => splash.classList.add("akamai-sp-phase3"), 760);
+            setTimeout(() => splash.classList.add("akamai-splash-wipe"), 1850);
+            setTimeout(() => splash.classList.add("akamai-splash-done"), 2620);
+          });
+        });
+        splash.addEventListener("pointerdown", () => {
+          splash.classList.add("akamai-splash-wipe");
+          setTimeout(() => splash.classList.add("akamai-splash-done"), 680);
+        }, { once: true, passive: true });
+      }
+
+      if (document.readyState === "complete") {
+        runSplashSequence();
+      } else {
+        window.addEventListener("load", runSplashSequence, { once: true });
       }
 
       const wipe = document.getElementById("akamaiFeatureWipe");
@@ -7374,7 +7368,6 @@
       let wipeTimer2 = null;
 
       function triggerFeatureWipe(targetKey, labelText) {
-        if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
         clearTimeout(wipeTimer1);
         clearTimeout(wipeTimer2);
         wipe.classList.remove("akamai-fw-enter", "akamai-fw-exit");
@@ -7385,14 +7378,16 @@
         if (fwIcon) fwIcon.textContent = iconMap[targetKey] || "⚡";
         fwLabel.textContent = String(labelText || "AKAMAI AI").replace(/^[^a-zA-Z0-9ក-៿]+/, "").trim() || "AKAMAI AI";
 
-        wipe.classList.add("akamai-fw-enter");
-        wipeTimer1 = setTimeout(() => {
-          wipe.classList.remove("akamai-fw-enter");
-          wipe.classList.add("akamai-fw-exit");
-          wipeTimer2 = setTimeout(() => {
-            wipe.classList.remove("akamai-fw-exit");
-          }, 300);
-        }, 310);
+        requestAnimationFrame(() => {
+          wipe.classList.add("akamai-fw-enter");
+          wipeTimer1 = setTimeout(() => {
+            wipe.classList.remove("akamai-fw-enter");
+            wipe.classList.add("akamai-fw-exit");
+            wipeTimer2 = setTimeout(() => {
+              wipe.classList.remove("akamai-fw-exit");
+            }, 340);
+          }, 380);
+        });
       }
 
       document.addEventListener("click", (e) => {
