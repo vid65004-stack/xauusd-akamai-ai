@@ -284,20 +284,23 @@ def _api_cloud_diag():
 def _api_test_btc():
     from flask import jsonify
     import time as _t
+    import mt5_cloud_adapter as _m
     t0 = _t.time()
-    err = None
-    try:
-        _app_mod.scan_symbol("BTC", _app_mod.BROKER_SYMBOLS.get("BTC", "BTC"), _app_mod.SYMBOL_CFGS["BTC"])
-    except Exception as e:
-        err = repr(e)
-    with _app_mod.lock:
-        st = dict(_app_mod.state["symbols"].get("BTC") or {})
-    return jsonify({
-        "elapsed_s": round(_t.time() - t0, 2),
-        "err": err or st.get("error"),
-        "price": st.get("price"),
-        "last_ok": st.get("last_ok"),
-    })
+    out = {}
+    for name, fn in (
+        ("kraken", lambda: _m._fetch_kraken("BTC", "M1", 5)),
+        ("coinbase", lambda: _m._fetch_coinbase("BTC", "M1", 5)),
+        ("binance", lambda: _m._fetch_binance("BTC", "M1", 5)),
+        ("yahoo", lambda: _m._fetch_yahoo("BTC", "M1", 5)),
+    ):
+        ts = _t.time()
+        try:
+            r = fn()
+            out[name] = {"ok": bool(r), "n": len(r) if r else 0, "c": r[-1]["close"] if r else None, "s": round(_t.time() - ts, 2)}
+        except Exception as e:
+            out[name] = {"ok": False, "err": repr(e), "s": round(_t.time() - ts, 2)}
+    out["total_s"] = round(_t.time() - t0, 2)
+    return jsonify(out)
 
 
 if __name__ == "__main__":
