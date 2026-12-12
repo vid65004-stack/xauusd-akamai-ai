@@ -29,6 +29,10 @@ else:
         sys.modules["MetaTrader5"] = mt5_cloud_adapter
         print("[Cloud Entry] MetaTrader5 absent -> using Binance + Yahoo Finance.")
 
+# Bridge OPENROUTER_API_KEY -> AI_API_KEY before importing app so chat_pro & ask_ai_with_context work
+if not os.environ.get("AI_API_KEY") and os.environ.get("OPENROUTER_API_KEY"):
+    os.environ["AI_API_KEY"] = os.environ["OPENROUTER_API_KEY"].strip()
+
 import app as _app_mod
 
 # Ensure news_signal_pro's legacy suppression hook can find send_telegram_text
@@ -53,6 +57,16 @@ def _boot_background():
             _app_mod.load_track_record()
         except Exception:
             pass
+        try:
+            if not _app_mod.BROKER_SYMBOLS:
+                _found = _app_mod.find_broker_symbols()
+                if _found:
+                    _app_mod.BROKER_SYMBOLS.update(_found)
+        except Exception as _e:
+            print(f"[Cloud Entry] find_broker_symbols warning: {_e}")
+        if "XAUUSD" not in _app_mod.BROKER_SYMBOLS:
+            _app_mod.BROKER_SYMBOLS["XAUUSD"] = "XAUUSD"
+        print(f"[Cloud Entry] Active symbols: {_app_mod.BROKER_SYMBOLS}")
         try:
             from news_signal_pro import start_news_signal_pro
             start_news_signal_pro(

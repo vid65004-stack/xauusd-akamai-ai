@@ -6,6 +6,7 @@ is not available, with zero edits to app.py.
 """
 import os
 import json
+import fnmatch
 import time
 import threading
 import urllib.request
@@ -44,6 +45,14 @@ _BINANCE_MAP = {
     "BNBUSD": "BNBUSDT",
     "XRP": "XRPUSDT",
     "XRPUSD": "XRPUSDT",
+}
+
+_SWISSQUOTE_MAP = {
+    "XAUUSD": ("XAU", "USD"),
+    "XAGUSD": ("XAG", "USD"),
+    "EURUSD": ("EUR", "USD"),
+    "GBPUSD": ("GBP", "USD"),
+    "USDJPY": ("USD", "JPY"),
 }
 
 _DIGITS_MAP = {
@@ -193,6 +202,56 @@ def _fetch_yahoo(base_sym, tf_label, count):
         return None
 
 
+_sq_cache = {}  # base_sym -> (ts, bid, ask)
+
+
+def _fetch_swissquote_tick(base_sym):
+    pair = _SWISSQUOTE_MAP.get(base_sym)
+    if not pair:
+        return None
+    now = time.time()
+    with _cache_lock:
+        cached = _sq_cache.get(base_sym)
+        if cached and (now - cached[0]) < 3.0:
+            return cached[1], cached[2]
+
+    b_ccy, q_ccy = pair
+    url = f"https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/{b_ccy}/{q_ccy}"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        if isinstance(data, list) and data:
+            profiles = data[0].get("spreadProfilePrices") or []
+            chosen = next((p for p in profiles if str(p.get("spreadProfile", "")).lower() in ("standard", "prime")), None)
+            if not chosen and profiles:
+                chosen = profiles[0]
+            if chosen and chosen.get("bid") is not None and chosen.get("ask") is not None:
+                bid = float(chosen["bid"])
+                ask = float(chosen["ask"])
+                with _cache_lock:
+                    _sq_cache[base_sym] = (now, bid, ask)
+                return bid, ask
+    except Exception:
+        pass
+
+    # Fallback for XAUUSD: Gold-API free spot endpoint
+    if base_sym == "XAUUSD":
+        try:
+            req = urllib.request.Request("https://api.gold-api.com/price/XAU", headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                gd = json.loads(resp.read().decode("utf-8"))
+            px = float(gd.get("price") or 0)
+            if px > 100:
+                bid, ask = px - 0.15, px + 0.15
+                with _cache_lock:
+                    _sq_cache[base_sym] = (now, bid, ask)
+                return bid, ask
+        except Exception:
+            pass
+    return None
+
+
 def initialize(*args, **kwargs):
     return True
 
@@ -211,8 +270,16 @@ def account_info():
     )
 
 
-def symbols_get():
-    return [SimpleNamespace(name=s) for s in _YAHOO_MAP.keys()]
+def symbols_get(group=None):
+    names = list(_YAHOO_MAP.keys())
+    if group:
+        patterns = [p.strip().upper() for p in str(group).split(",") if p.strip()]
+        if patterns:
+            names = [
+                s for s in names
+                if any(fnmatch.fnmatch(s.upper(), pat) for pat in patterns)
+            ]
+    return [SimpleNamespace(name=s) for s in names]
 
 
 def symbol_select(symbol, enable=True):
@@ -261,6 +328,25 @@ def copy_rates_from_pos(symbol, timeframe, start_pos=0, count=100):
         rows = _fetch_binance(base, tf_label, max(count, 120)) or _fetch_yahoo(base, tf_label, max(count, 120))
     if not rows:
         return None
+    # Calibrate candle prices to live Swissquote/Spot MT5 quote so Futures/PAXG offset disappears
+    if base in _SWISSQUOTE_MAP:
+        sq = _fetch_swissquote_tick(base)
+        if sq:
+            mid_live = (sq[0] + sq[1]) / 2.0
+            offset = mid_live - float(rows[-1]["close"])
+            if 0.01 < abs(offset) < 80.0:
+                digits = _DIGITS_MAP.get(base, 2)
+                rows = [
+                    {
+                        "time": r["time"],
+                        "open": round(r["open"] + offset, digits),
+                        "high": round(r["high"] + offset, digits),
+                        "low": round(r["low"] + offset, digits),
+                        "close": round(r["close"] + offset, digits),
+                        "tick_volume": r["tick_volume"],
+                    }
+                    for r in rows
+                ]
     arr = _RatesArray(rows)
     with _cache_lock:
         _rates_cache[key] = (now, arr)
@@ -274,6 +360,18 @@ def symbol_info_tick(symbol):
         cached = _tick_cache.get(base)
         if cached and (now - cached[0]) < 4.0:
             return cached[1]
+
+    digits = _DIGITS_MAP.get(base, 2)
+    sq = _fetch_swissquote_tick(base)
+    if sq:
+        tick = SimpleNamespace(
+            bid=round(sq[0], digits),
+            ask=round(sq[1], digits),
+            time=int(now),
+        )
+        with _cache_lock:
+            _tick_cache[base] = (now, tick)
+        return tick
 
     rates = copy_rates_from_pos(base, TIMEFRAME_M1, 0, 5)
     if not rates or len(rates) == 0:
