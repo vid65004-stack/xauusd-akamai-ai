@@ -1698,6 +1698,90 @@
       color: #e2e8f0;
       display: none;
     }
+  
+    /* === AKAMAI Typewriter Hero Strip === */
+    .akamai-tw-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 0 0 14px;
+      padding: 11px 16px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, rgba(16, 24, 40, 0.92), rgba(24, 34, 58, 0.88));
+      border: 1px solid rgba(250, 204, 21, 0.28);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+      backdrop-filter: blur(10px);
+    }
+    .akamai-tw-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+    .akamai-tw-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: #facc15;
+      box-shadow: 0 0 10px rgba(250, 204, 21, 0.85);
+      animation: akamaiTwPulse 2s ease-in-out infinite;
+    }
+    .akamai-tw-text-wrap {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      line-height: 1.35;
+      color: #f8fafc;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .akamai-tw-typed {
+      background: linear-gradient(90deg, #fde047 0%, #38bdf8 55%, #f8fafc 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    .akamai-tw-cursor {
+      display: inline-block;
+      color: #facc15;
+      font-weight: 800;
+      margin-left: 2px;
+      animation: akamaiTwBlink 0.75s step-end infinite;
+    }
+    .akamai-tw-voice-btn {
+      flex-shrink: 0;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      background: rgba(56, 189, 248, 0.12);
+      color: #e0f2fe;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+    .akamai-tw-voice-btn:hover {
+      background: rgba(56, 189, 248, 0.24);
+      border-color: rgba(56, 189, 248, 0.65);
+    }
+    @keyframes akamaiTwBlink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0; }
+    }
+    @keyframes akamaiTwPulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.25); opacity: 0.7; }
+    }
+    @media (max-width: 640px) {
+      .akamai-tw-bar { padding: 10px 12px; margin-bottom: 10px; }
+      .akamai-tw-text-wrap { font-size: 13.5px; }
+      .akamai-tw-voice-btn { padding: 5px 9px; font-size: 11px; }
+    }
+
   </style>
 
   <!-- Additive Animated Background Styles -->
@@ -2566,6 +2650,17 @@
       </div>
     </div>
 
+    <!-- Typewriter Hero Banner -->
+    <div id="akamaiTypewriterBar" class="akamai-tw-bar" role="region" aria-label="Welcome Banner">
+      <div class="akamai-tw-left">
+        <span class="akamai-tw-dot" aria-hidden="true"></span>
+        <div class="akamai-tw-text-wrap">
+          <span id="akamaiTwTyped" class="akamai-tw-typed">Hello, Welcome AKAMAI AI</span><span class="akamai-tw-cursor">|</span>
+        </div>
+      </div>
+      <button id="akamaiWelcomeVoiceBtn" type="button" class="akamai-tw-voice-btn" title="ស្តាប់សំឡេងស្វាគមន៍">🔊 Welcome</button>
+    </div>
+
     <!-- Mobile Sleek Product Bar -->
     <div id="akamaiMobBar" class="akamai-mob-bar">
       <div class="akamai-mob-bar-left">
@@ -3330,15 +3425,107 @@
           ["SIG", "SELL", true, "NASDAQ", "📢 10m News: SELL NASDAQ"],
           ["OUT", "TP", true, "XAUUSD", "💰 TP ហើយ! XAUUSD"],
           ["OUT", "SL", true, "BTC", "💥 SL បាត់! BTC"],
+          ["WELCOME", "WELCOME", false, "XAUUSD", "👋 Welcome AKAMAI AI"],
         ];
         const [kind, side, isN, sym, lbl] = seq[_tvIdx % seq.length];
         _tvIdx++;
         _tvBtn.textContent = lbl;
-        if (kind === "OUT") playVoiceOutcome(side, sym);
+        if (kind === "WELCOME") _playClipPromise("welcome", 0.9);
+        else if (kind === "OUT") playVoiceOutcome(side, sym);
         else playVoiceSignal(side, isN, sym);
         setTimeout(() => { _tvBtn.textContent = "🔊 Test Voice"; }, 2600);
       });
     }
+
+
+    // === Typewriter Animation + Welcome Voice on Open ===
+    (function initAkamaiTypewriterAndWelcome() {
+      const el = document.getElementById("akamaiTwTyped");
+      if (el) {
+        const phrases = [
+          "Hello, Welcome AKAMAI AI",
+          "Your edge in multi-asset trading starts here",
+          "24/7 AI Signals • Gold, Forex & Crypto",
+          "Mastering timing, entry and exits"
+        ];
+        let pIdx = 0;
+        let cIdx = phrases[0].length;
+        let deleting = true;
+        const step = () => {
+          const phrase = phrases[pIdx];
+          if (!deleting) {
+            cIdx++;
+            el.textContent = phrase.slice(0, cIdx);
+            if (cIdx >= phrase.length) {
+              deleting = true;
+              setTimeout(step, 2000);
+              return;
+            }
+            setTimeout(step, 46);
+          } else {
+            cIdx--;
+            el.textContent = phrase.slice(0, Math.max(0, cIdx));
+            if (cIdx <= 0) {
+              deleting = false;
+              pIdx = (pIdx + 1) % phrases.length;
+              setTimeout(step, 320);
+              return;
+            }
+            setTimeout(step, 24);
+          }
+        };
+        setTimeout(step, 2000);
+      }
+
+      let _welcomePlayed = false;
+      function _playWelcomeNow(fromGesture) {
+        if (!soundEnabled) return Promise.resolve(false);
+        if (fromGesture && typeof _ensureVoiceCtx === "function") {
+          _ensureVoiceCtx();
+        }
+        return new Promise((resolve) => {
+          try {
+            const a = new Audio("/api/voice/welcome.wav");
+            a.volume = 0.9;
+            const p = a.play();
+            if (p && typeof p.then === "function") {
+              p.then(() => { _welcomePlayed = true; resolve(true); })
+               .catch(() => resolve(false));
+            } else {
+              _welcomePlayed = true;
+              resolve(true);
+            }
+          } catch (_) {
+            resolve(false);
+          }
+        });
+      }
+
+      const wBtn = document.getElementById("akamaiWelcomeVoiceBtn");
+      if (wBtn) {
+        wBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          _playWelcomeNow(true);
+        });
+      }
+
+      function _scheduleWelcomeOnFirstInteraction() {
+        const unlockAndGreet = () => {
+          if (_welcomePlayed) return;
+          _playWelcomeNow(true);
+        };
+        ["pointerdown", "touchstart", "click", "keydown"].forEach((evt) => {
+          window.addEventListener(evt, unlockAndGreet, { once: true, passive: true });
+        });
+      }
+
+      setTimeout(async () => {
+        const ok = await _playWelcomeNow(false);
+        if (!ok) {
+          _scheduleWelcomeOnFirstInteraction();
+        }
+      }, 350);
+    })();
 
     function formatElapsed(ageSec) {
       if (ageSec === null || ageSec === undefined) return "—";
