@@ -2558,6 +2558,7 @@
       <div class="top-actions">
         <button id="testTgBtn" type="button" class="secondary">Telegram: Checking...</button>
         <button id="soundBtn" type="button" class="secondary">Sound: ON</button>
+        <button id="testVoiceBtn" type="button" class="secondary" title="សាកស្តាប់សំឡេងប្រាប់ Signal">🔊 Test Voice</button>
         <div class="status-pill">
           <span id="statusDot" class="dot"></span>
           <span id="statusText">Connecting...</span>
@@ -3152,6 +3153,193 @@
       } catch (_) {}
     }
 
+    window.__isNews10mWindow = false;
+    let _voiceCtx = null;
+    const _voiceBufCache = {};
+    const _voiceQueue = [];
+    let _voicePlaying = false;
+    const _lastAlertedBySym = {};
+    let _lastOutcomeKey = null;
+    let _knownOpenTp1Keys = null;
+
+    function _ensureVoiceCtx() {
+      try {
+        if (!_voiceCtx) _voiceCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (_voiceCtx.state === "suspended") _voiceCtx.resume().catch(() => {});
+      } catch (_) {}
+      return _voiceCtx;
+    }
+    document.addEventListener("pointerdown", _ensureVoiceCtx, { once: true, passive: true });
+
+    async function _loadVoiceBuf(clip) {
+      const ctx = _ensureVoiceCtx();
+      if (!ctx) return null;
+      if (_voiceBufCache[clip]) return _voiceBufCache[clip];
+      try {
+        const resp = await fetch(`/api/voice/${clip}.wav`, { cache: "force-cache" });
+        if (!resp.ok) return null;
+        const arr = await resp.arrayBuffer();
+        const buf = await ctx.decodeAudioData(arr);
+        _voiceBufCache[clip] = buf;
+        return buf;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function _playClipPromise(clip, gainVal) {
+      return new Promise(async (resolve) => {
+        const ctx = _ensureVoiceCtx();
+        const buf = await _loadVoiceBuf(clip);
+        if (ctx && buf) {
+          try {
+            const src = ctx.createBufferSource();
+            src.buffer = buf;
+            const gain = ctx.createGain();
+            gain.gain.value = gainVal;
+            src.connect(gain);
+            gain.connect(ctx.destination);
+            src.onended = () => resolve();
+            src.start(0);
+            return;
+          } catch (_) {}
+        }
+        try {
+          const a = new Audio(`/api/voice/${clip}.wav`);
+          a.volume = gainVal > 1.1 ? 1.0 : 0.7;
+          a.onended = () => resolve();
+          a.onerror = () => resolve();
+          a.play().catch(() => resolve());
+        } catch (_) {
+          resolve();
+        }
+      });
+    }
+
+    async function _drainVoiceQueue() {
+      if (_voicePlaying) return;
+      _voicePlaying = true;
+      try {
+        while (_voiceQueue.length) {
+          const item = _voiceQueue.shift();
+          const g = item.newsFlag ? 1.85 : 0.85;
+          await _playClipPromise(item.actionClip, g);
+          if (item.symClip) {
+            await _playClipPromise(item.symClip, item.newsFlag ? 1.65 : 0.85);
+          }
+        }
+      } finally {
+        _voicePlaying = false;
+      }
+    }
+
+    function playVoiceOutcome(kind, symbol) {
+      if (!soundEnabled) return;
+      const k = String(kind || "").toUpperCase();
+      const actionClip = k === "TP" ? "tp_hit" : (k === "SL" ? "sl_hit" : "");
+      if (!actionClip) return;
+      const rawSym = String(symbol || (typeof activeSymbol !== "undefined" ? activeSymbol : "XAUUSD")).trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+      const validSyms = ["xauusd", "xagusd", "usoil", "nasdaq", "eurusd", "gbpusd", "usdjpy", "btc", "eth", "sol", "bnb", "xrp"];
+      const symKey = validSyms.find((x) => rawSym.includes(x)) || "";
+      const symClip = symKey ? `sym_${symKey}` : "";
+      if (_voiceQueue.length >= 6) _voiceQueue.shift();
+      _voiceQueue.push({ actionClip, symClip, newsFlag: true });
+      _drainVoiceQueue();
+    }
+    window.__playVoiceOutcome = playVoiceOutcome;
+
+    function playVoiceSignal(side, isNews10m, symbol) {
+      if (!soundEnabled) return;
+      const s = String(side || "").toUpperCase();
+      const isBuy = s.startsWith("BUY");
+      const isSell = s.startsWith("SELL");
+      if (!isBuy && !isSell) return;
+      const newsFlag = Boolean(isNews10m || window.__isNews10mWindow);
+      const actionClip = isBuy
+        ? (newsFlag ? "buy_news" : "buy_normal")
+        : (newsFlag ? "sell_news" : "sell_normal");
+      const rawSym = String(symbol || (typeof activeSymbol !== "undefined" ? activeSymbol : "XAUUSD")).trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+      const validSyms = ["xauusd", "xagusd", "usoil", "nasdaq", "eurusd", "gbpusd", "usdjpy", "btc", "eth", "sol", "bnb", "xrp"];
+      const symKey = validSyms.find((k) => rawSym.includes(k)) || "";
+      const symClip = symKey ? `sym_${symKey}` : "";
+      if (_voiceQueue.length >= 6) _voiceQueue.shift();
+      _voiceQueue.push({ actionClip, symClip, newsFlag });
+      _drainVoiceQueue();
+    }
+    window.__playVoiceSignal = playVoiceSignal;
+
+    async function pollAllSignalsVoice() {
+      if (!soundEnabled || document.hidden) return;
+      try {
+        const r = await fetch("/api/all_signals_check", { cache: "no-store" });
+        if (!r.ok) return;
+        const d = await r.json();
+        if (!d || !d.ok || !d.signals) return;
+        for (const [sym, info] of Object.entries(d.signals)) {
+          if (!info || !info.bar_ts) continue;
+          const prev = _lastAlertedBySym[sym];
+          if (prev === undefined) {
+            _lastAlertedBySym[sym] = info.bar_ts;
+            continue;
+          }
+          if (info.signal !== "WAIT" && info.bar_ts !== prev) {
+            _lastAlertedBySym[sym] = info.bar_ts;
+            if (typeof activeSymbol !== "undefined" && sym === activeSymbol && info.bar_ts === lastAlertedBarTs) {
+              continue;
+            }
+            playVoiceSignal(info.signal, Boolean(info.news_tag) || window.__isNews10mWindow, sym);
+          }
+        }
+        // Check closed SL / TP outcome
+        if (d.last_outcome && d.last_outcome.key) {
+          if (_lastOutcomeKey === null) {
+            _lastOutcomeKey = d.last_outcome.key;
+          } else if (_lastOutcomeKey !== d.last_outcome.key) {
+            _lastOutcomeKey = d.last_outcome.key;
+            playVoiceOutcome(d.last_outcome.type, d.last_outcome.symbol);
+          }
+        }
+        // Check open trade first-time TP1 hit
+        if (Array.isArray(d.open_tp1)) {
+          const curKeys = new Set(d.open_tp1.map((x) => x.key));
+          if (_knownOpenTp1Keys === null) {
+            _knownOpenTp1Keys = curKeys;
+          } else {
+            for (const item of d.open_tp1) {
+              if (!_knownOpenTp1Keys.has(item.key)) {
+                playVoiceOutcome("TP", item.symbol);
+              }
+            }
+            _knownOpenTp1Keys = curKeys;
+          }
+        }
+      } catch (_) {}
+    }
+    setInterval(pollAllSignalsVoice, 15000);
+    setTimeout(pollAllSignalsVoice, 4000);
+
+    const _tvBtn = document.getElementById("testVoiceBtn");
+    if (_tvBtn) {
+      let _tvIdx = 0;
+      _tvBtn.addEventListener("click", () => {
+        _ensureVoiceCtx();
+        const seq = [
+          ["SIG", "BUY", false, "XAUUSD", "🔊 BUY XAUUSD"],
+          ["SIG", "SELL", false, "BTC", "🔊 SELL BTC"],
+          ["SIG", "BUY", true, "EURUSD", "📢 10m News: BUY EURUSD"],
+          ["SIG", "SELL", true, "NASDAQ", "📢 10m News: SELL NASDAQ"],
+          ["OUT", "TP", true, "XAUUSD", "💰 TP ហើយ! XAUUSD"],
+          ["OUT", "SL", true, "BTC", "💥 SL បាត់! BTC"],
+        ];
+        const [kind, side, isN, sym, lbl] = seq[_tvIdx % seq.length];
+        _tvIdx++;
+        _tvBtn.textContent = lbl;
+        if (kind === "OUT") playVoiceOutcome(side, sym);
+        else playVoiceSignal(side, isN, sym);
+        setTimeout(() => { _tvBtn.textContent = "🔊 Test Voice"; }, 2600);
+      });
+    }
+
     function formatElapsed(ageSec) {
       if (ageSec === null || ageSec === undefined) return "—";
       if (ageSec < 60) return `${Math.max(0, Math.round(ageSec))}s ago`;
@@ -3446,7 +3634,8 @@
 
           if (latest.signal !== "WAIT" && latest.bar_ts && latest.bar_ts !== lastAlertedBarTs) {
             lastAlertedBarTs = latest.bar_ts;
-            playBeep();
+            _lastAlertedBySym[activeSymbol] = latest.bar_ts;
+            playVoiceSignal(latest.signal, Boolean(latest.news_tag) || window.__isNews10mWindow, activeSymbol);
           }
 
           document.getElementById("sigReason").textContent = latest.reason || "";
@@ -4160,6 +4349,10 @@
         const pvVal = (upcoming && upcoming.previous) ? upcoming.previous : "—";
 
         const stg = a ? Number(a.stage || 1) : (delta > 0 && delta <= 3600 ? 0 : -1);
+        window.__isNews10mWindow = Boolean(
+          (refTs && delta > -120 && delta <= 600) ||
+          (a && (Number(a.stage) === 1 || Number(a.stage) === 2))
+        );
         metaBox.innerHTML = `
           <div><span class="zq-news-badge">${upcoming ? "High impact" : "USD Macro Watch"}</span></div>
           <div class="zq-news-3grid">
@@ -5853,6 +6046,13 @@
       }
       if (metaEl) metaEl.textContent = `${d.timeframe || kTf} • ${(d.mode || kMode).toUpperCase()} • RR ${d.rr || "—"} • ${d.scanned_at || ""}`;
       if (whyEl) whyEl.textContent = d.why || "";
+      if (d && d.side && d.side !== "WAIT" && d.side !== "CLOSED") {
+        const kKey = `${d.symbol}|${d.timeframe}|${d.side}|${d.entry}`;
+        if (window.__lastKsnrVoiceKey && window.__lastKsnrVoiceKey !== kKey && typeof window.__playVoiceSignal === "function") {
+          window.__playVoiceSignal(d.side, window.__isNews10mWindow, d.symbol);
+        }
+        window.__lastKsnrVoiceKey = kKey;
+      }
       document.getElementById("ksnrEntry").textContent = fmtPx(d.entry, dec);
       document.getElementById("ksnrSl").textContent = fmtPx(d.sl, dec);
       document.getElementById("ksnrTp1").textContent = fmtPx(d.tp1, dec);
