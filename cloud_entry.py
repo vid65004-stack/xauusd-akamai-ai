@@ -208,10 +208,57 @@ _boot_background()
 app = _app_mod.app
 
 
+_rate_lock = threading.Lock()
+_rate_hits = {}
+_HEAVY_AI_PATHS = (
+    "/api/consensus-6",
+    "/api/chat_pro",
+    "/api/chart_analyzer_pro",
+    "/api/analyze_charts_pro",
+    "/api/chat",
+)
+
+
+def _client_ip():
+    from flask import request as _req
+    fwd = (_req.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    return fwd or (_req.remote_addr or "unknown")
+
+
 @app.before_request
 def _ensure_worker_booted():
+    import time as _t
+    from flask import jsonify as _jsonify, request as _req
     if _started_pid != os.getpid():
         _boot_background()
+
+    path = _req.path or "/"
+    if not path.startswith("/api/"):
+        return None
+    ip = _client_ip()
+    if ip in ("127.0.0.1", "::1", "localhost"):
+        return None
+
+    is_heavy = path in _HEAVY_AI_PATHS
+    limit = 15 if is_heavy else 90
+    bucket = (ip, "ai" if is_heavy else "api")
+    now = _t.time()
+    cutoff = now - 60.0
+
+    with _rate_lock:
+        if len(_rate_hits) > 2000:
+            stale = [k for k, ts_list in _rate_hits.items() if not ts_list or ts_list[-1] < cutoff]
+            for k in stale:
+                _rate_hits.pop(k, None)
+        hits = [ts for ts in _rate_hits.get(bucket, ()) if ts >= cutoff]
+        if len(hits) >= limit:
+            _rate_hits[bucket] = hits
+            resp = _jsonify({"error": "Too many requests. Please wait a moment."})
+            resp.status_code = 429
+            return resp
+        hits.append(now)
+        _rate_hits[bucket] = hits
+    return None
 
 
 
@@ -221,6 +268,13 @@ def _gzip_response(response):
     import gzip as _gz
     from flask import request as _req
     try:
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org",
+        )
         if (
             response.status_code < 200
             or response.status_code >= 300
