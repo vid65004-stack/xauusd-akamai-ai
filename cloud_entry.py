@@ -214,6 +214,38 @@ def _ensure_worker_booted():
         _boot_background()
 
 
+
+
+@app.after_request
+def _gzip_response(response):
+    import gzip as _gz
+    from flask import request as _req
+    try:
+        if (
+            response.status_code < 200
+            or response.status_code >= 300
+            or response.direct_passthrough
+            or "gzip" not in (_req.headers.get("Accept-Encoding") or "").lower()
+            or "Content-Encoding" in response.headers
+        ):
+            return response
+        mt = (response.mimetype or "").lower()
+        if not (mt.startswith("text/") or "json" in mt or "javascript" in mt or "xml" in mt):
+            return response
+        data = response.get_data()
+        if len(data) < 1024:
+            return response
+        gz_data = _gz.compress(data, compresslevel=5)
+        if len(gz_data) < len(data):
+            response.set_data(gz_data)
+            response.headers["Content-Encoding"] = "gzip"
+            response.headers["Content-Length"] = str(len(gz_data))
+            response.headers["Vary"] = "Accept-Encoding"
+    except Exception:
+        pass
+    return response
+
+
 @app.route("/api/cloud_diag")
 def _api_cloud_diag():
     from flask import jsonify

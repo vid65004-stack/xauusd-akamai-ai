@@ -3324,7 +3324,7 @@
     }
 
     refreshState();
-    setInterval(refreshState, 3000);
+    setInterval(() => { if (!document.hidden) refreshState(); }, 5000);
 
     // Floating Market Chatbot
     const chatBox = document.getElementById("chatBox");
@@ -3959,7 +3959,7 @@
     }
 
     loadNewsPro();
-    setInterval(loadNewsPro, 5000);
+    setInterval(() => { if (!document.hidden) loadNewsPro(); }, 15000);
   })();
   </script>
 
@@ -5075,7 +5075,7 @@
     });
 
     loadJournal();
-    setInterval(loadJournal, 10000);
+    setInterval(() => { if (!document.hidden) loadJournal(); }, 20000);
   })();
   </script>
 
@@ -5473,7 +5473,7 @@
     }
 
     fetchKsnr();
-    setInterval(fetchKsnr, 15000);
+    setInterval(() => { if (!document.hidden) fetchKsnr(); }, 30000);
   })();
   </script>
 
@@ -5666,7 +5666,7 @@
     }
 
     syncLastTelegramSignal();
-    setInterval(syncLastTelegramSignal, 3000);
+    setInterval(() => { if (!document.hidden) syncLastTelegramSignal(); }, 10000);
 
     // 4-AI Verification Badge for Current AI Signal (non-invasive, no app.py edits)
     const verifyBadge = document.createElement("div");
@@ -5698,7 +5698,7 @@
     }
 
     refreshSignal4AiBadge();
-    setInterval(refreshSignal4AiBadge, 10000);
+    setInterval(() => { if (!document.hidden) refreshSignal4AiBadge(); }, 20000);
   })();
   </script>
 
