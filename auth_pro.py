@@ -182,12 +182,47 @@ def _now_kh_str():
     return datetime.datetime.now(TZ_KH).strftime("%Y-%m-%d %H:%M:%S ICT")
 
 
+PUBLIC_BASE_URL = (
+    os.getenv("RENDER_EXTERNAL_URL")
+    or os.getenv("PUBLIC_BASE_URL")
+    or "https://xauusd-akamai-ai.onrender.com"
+).strip().rstrip("/")
+
+
+def _make_tg_action_token(email, plan, ref, action="unlock", ttl=7 * 86400):
+    exp_ts = int(time.time()) + ttl
+    payload = f"tgact|{action}|{email}|{plan}|{ref}|{exp_ts}"
+    sig = hmac.new(_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload}|{sig}"
+
+
+def _verify_tg_action_token(token):
+    if not token or "|" not in token:
+        return None
+    parts = token.split("|")
+    if len(parts) != 7 or parts[0] != "tgact":
+        return None
+    _, action, email, plan, ref, exp_s, sig = parts
+    try:
+        if int(exp_s) < int(time.time()):
+            return None
+        payload = f"tgact|{action}|{email}|{plan}|{ref}|{exp_s}"
+        expected = hmac.new(_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            return None
+        return {"action": action, "email": email, "plan": plan, "ref": ref}
+    except Exception:
+        return None
+
+
 def _notify_founder_payment_async(email, name, plan, billing, amount, ref, features):
     token = (TELEGRAM_BOT_TOKEN or "").strip()
     chat_id = (FOUNDER_TG_CHAT_ID or "").strip()
     if not token or not chat_id:
         return
     feat_lines = "\n".join(f"  • {html.escape(f)}" for f in (features or []))
+    unlock_tok = _make_tg_action_token(email, plan, ref, action="unlock")
+    unlock_url = f"{PUBLIC_BASE_URL}/api/auth/tg_quick_action?t={urllib.parse.quote(unlock_tok)}"
     msg = (
         f"💳 <b>NEW PAYMENT / PLAN ORDER</b>\n"
         f"━━━━━━━━━━━━━━━\n"
@@ -198,7 +233,7 @@ def _notify_founder_payment_async(email, name, plan, billing, amount, ref, featu
         f"• <b>Time:</b> {_now_kh_str()}\n"
         f"• <b>Features Bought:</b>\n{feat_lines}\n"
         f"━━━━━━━━━━━━━━━\n"
-        f"<i>Open Website → Users (Founder) to verify payment &amp; unlock {html.escape(plan.upper())}.</i>"
+        f"<i>Tap the button below to unlock {html.escape(plan.upper())} in 1 tap (no Admin login needed).</i>"
     )
 
     def _worker():
@@ -209,6 +244,11 @@ def _notify_founder_payment_async(email, name, plan, billing, amount, ref, featu
                 "text": msg,
                 "parse_mode": "HTML",
                 "disable_web_page_preview": True,
+                "reply_markup": {
+                    "inline_keyboard": [[
+                        {"text": f"✅ Unlock {plan.upper()} Now", "url": unlock_url}
+                    ]]
+                },
             }).encode("utf-8")
             req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
             urllib.request.urlopen(req, timeout=8)
@@ -875,5 +915,67 @@ def create_auth_blueprint():
         _notify_founder_payment_async(email, user_name, plan, billing, amount, ref, features)
 
         return jsonify({"ok": True, "ref": ref, "approved": False})
+
+    @bp.route("/api/auth/tg_quick_action", methods=["GET"])
+    def api_auth_tg_quick_action():
+        t = request.args.get("t", "")
+        info = _verify_tg_action_token(t)
+        if not info:
+            return (
+                "<html><body style='font-family:Segoe UI,sans-serif;background:#070b14;color:#f87171;padding:32px;text-align:center;'>"
+                "<h2>⚠️ Link Expired or Invalid</h2><p>Please unlock from Website → Users (Founder).</p></body></html>",
+                403,
+            )
+
+        email = info["email"]
+        plan = info["plan"] if info["plan"] in ("pro", "vip", "premium") else "pro"
+        ref = info["ref"]
+        do_unlock = (info["action"] == "unlock")
+
+        users = _load_users()
+        if email not in users:
+            return (
+                "<html><body style='font-family:Segoe UI,sans-serif;background:#070b14;color:#f87171;padding:32px;text-align:center;'>"
+                f"<h2>User Not Found</h2><p>{html.escape(email)}</p></body></html>",
+                404,
+            )
+
+        users[email]["approved"] = do_unlock
+        users[email]["plan"] = plan if do_unlock else "free"
+        if do_unlock:
+            users[email]["requested_plan"] = plan
+        if isinstance(users[email].get("last_order"), dict):
+            users[email]["last_order"]["status"] = "approved" if do_unlock else "locked"
+        _save_users(users)
+        _sync_vault(email, users[email])
+
+        reqs = _load_pay_requests()
+        changed = False
+        for r in reqs:
+            if r.get("email") == email and (not ref or r.get("ref") == ref or r.get("status") == "pending_founder_approval"):
+                r["status"] = "approved" if do_unlock else "locked"
+                changed = True
+        if changed:
+            _save_pay_requests(reqs)
+
+        opp_action = "lock" if do_unlock else "unlock"
+        opp_tok = _make_tg_action_token(email, plan, ref, action=opp_action)
+        opp_url = f"{PUBLIC_BASE_URL}/api/auth/tg_quick_action?t={urllib.parse.quote(opp_tok)}"
+        badge_color = "#4ade80" if do_unlock else "#f87171"
+        title_txt = f"✅ UNLOCKED {plan.upper()}" if do_unlock else "🔒 ACCOUNT LOCKED"
+        opp_label = "🔒 Lock Account Back" if do_unlock else f"✅ Unlock {plan.upper()} Again"
+
+        return (
+            f"<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>AKAMAI AI SIGNAL • {title_txt}</title></head>"
+            f"<body style='margin:0;font-family:Segoe UI,Arial,sans-serif;background:#070b14;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px;'>"
+            f"<div style='max-width:420px;width:100%;background:#0f172a;border:1px solid {badge_color};border-radius:16px;padding:24px;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,0.5);'>"
+            f"<div style='font-size:22px;font-weight:900;color:{badge_color};margin-bottom:10px;'>{title_txt}</div>"
+            f"<p style='margin:6px 0;'><strong>User:</strong> {html.escape(email)}</p>"
+            f"<p style='margin:6px 0;'><strong>Plan:</strong> {html.escape(users[email]['plan'].upper())}</p>"
+            f"<p style='margin:6px 0 18px;color:#94a3b8;font-size:13px;'>Ref: {html.escape(ref or '—')} • {_now_kh_str()}</p>"
+            f"<a href='{opp_url}' style='display:inline-block;padding:10px 18px;border-radius:10px;background:#1e293b;color:#e2e8f0;text-decoration:none;font-weight:700;font-size:14px;border:1px solid #334155;'>{opp_label}</a>"
+            f"</div></body></html>"
+        )
 
     return bp
