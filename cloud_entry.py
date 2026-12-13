@@ -356,6 +356,12 @@ try:
 except Exception as _ve:
     print(f"[Cloud Entry] voice_alerts_pro skipped: {_ve}")
 
+try:
+    from weekly_summary_pro import create_weekly_summary_blueprint
+    app.register_blueprint(create_weekly_summary_blueprint(os.path.dirname(os.path.abspath(__file__))))
+except Exception as _wse:
+    print(f"[Cloud Entry] weekly_summary_pro skipped: {_wse}")
+
 
 @app.route("/favicon.png")
 @app.route("/favicon.ico")

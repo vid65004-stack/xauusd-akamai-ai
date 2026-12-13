@@ -4021,6 +4021,25 @@
         <div style="padding:10px 14px;border-radius:10px;border:1px solid rgba(245,196,81,0.35);background:rgba(245,196,81,0.06);color:#fde68a;font-size:0.83rem;margin-bottom:12px;">
           Signals are for educational and analysis purposes only. This is not financial advice. Trading involves risk and you can lose money.
         </div>
+        <!-- Weekly Real Summary Pro -->
+        <div id="weeklySummaryCard" style="margin-bottom:16px;padding:16px;border-radius:14px;border:1px solid rgba(251,191,36,0.35);background:linear-gradient(155deg,rgba(16,26,48,0.94),rgba(8,14,28,0.96));">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+            <div>
+              <div style="font-weight:800;font-size:1rem;color:#fde68a;">🧨 Weekly Signal Summary (លទ្ធផលជាក់ស្ដែង)</div>
+              <div id="wsWeekLabel" style="font-size:0.78rem;color:#94a3b8;margin-top:2px;">កំពុងទាញទិន្នន័យសប្ដាហ៍...</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="secondary ws-week-btn active" data-wsweek="current" style="font-size:0.76rem;padding:5px 11px;">សប្ដាហ៍នេះ</button>
+              <button type="button" class="secondary ws-week-btn" data-wsweek="last" style="font-size:0.76rem;padding:5px 11px;">សប្ដាហ៍មុន</button>
+              <button type="button" id="wsCopyBtn" class="secondary" style="font-size:0.76rem;padding:5px 11px;">📋 Copy Post</button>
+              <button type="button" id="wsSendTgBtn" class="primary" style="font-size:0.76rem;padding:5px 12px;">📨 ផ្ញើ Telegram</button>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-bottom:10px;" id="wsStatsGrid"></div>
+          <pre id="wsPreviewText" style="margin:0;padding:12px;border-radius:10px;background:rgba(4,8,18,0.75);border:1px solid rgba(56,189,248,0.2);color:#e2e8f0;font-family:inherit;font-size:0.84rem;line-height:1.55;white-space:pre-wrap;"></pre>
+          <div id="wsStatusMsg" style="font-size:0.78rem;color:#94a3b8;margin-top:6px;"></div>
+        </div>
+
         <details style="margin-bottom:14px;background:var(--panel-2);border:1px solid var(--border);border-radius:10px;padding:10px 14px;">
           <summary style="cursor:pointer;font-weight:600;font-size:0.86rem;color:var(--text);">How we count</summary>
           <p style="margin:8px 0 0;font-size:0.82rem;color:var(--muted);line-height:1.5;">
@@ -7367,20 +7386,43 @@
       });
     }
 
+    let _ksnrSeq = 0;
+    let _ksnrAbort = null;
+
     async function fetchKsnr() {
+      const activeSymEl = document.querySelector("#ksnrSymBtns .ksnr-pill-btn.active");
+      if (activeSymEl && activeSymEl.dataset && activeSymEl.dataset.ksym) {
+        kSym = activeSymEl.dataset.ksym;
+      }
+      const reqId = ++_ksnrSeq;
+      if (_ksnrAbort) {
+        try { _ksnrAbort.abort(); } catch (_) {}
+      }
+      _ksnrAbort = (typeof AbortController !== "undefined") ? new AbortController() : null;
+
       const whyEl0 = document.getElementById("ksnrWhyText");
       const allWrap = document.getElementById("ksnrAllWrap");
+      const sideBadge0 = document.getElementById("ksnrSideBadge");
+      if (sideBadge0 && kSym !== "ALL") {
+        sideBadge0.textContent = `⏳ SCANNING • ${kSym}`;
+        sideBadge0.style.color = "#38bdf8";
+      }
       if (whyEl0) {
         whyEl0.textContent = kSym === "ALL"
           ? "⏳ Scanning all 12 markets (Gold, Forex, Oil, Nasdaq, Crypto)..."
           : `⏳ Scanning live ${kSym} K-SNR levels...`;
       }
       try {
-        const url = `/api/ksnr_signal?symbol=${encodeURIComponent(kSym)}&tf=${encodeURIComponent(kTf)}&mode=${encodeURIComponent(kMode)}&strategy=${encodeURIComponent(kStrat)}&strong_only=${kStrong ? "1" : "0"}`;
-        const r = await fetch(url, { cache: "no-store" });
+        const url = `/api/ksnr_signal?symbol=${encodeURIComponent(kSym)}&tf=${encodeURIComponent(kTf)}&mode=${encodeURIComponent(kMode)}&strategy=${encodeURIComponent(kStrat)}&strong_only=${kStrong ? "1" : "0"}&_ts=${Date.now()}`;
+        const r = await fetch(url, { cache: "no-store", signal: _ksnrAbort ? _ksnrAbort.signal : undefined });
         const d = await r.json();
+        if (reqId !== _ksnrSeq) return;
         if (!d || !d.ok) {
-          if (whyEl0) whyEl0.textContent = (d && d.error) ? ("⚠️ " + d.error) : "⚠️ Market feed unavailable right now.";
+          if (sideBadge0 && kSym !== "ALL") {
+            sideBadge0.textContent = `⚠️ ${kSym} • NO DATA`;
+            sideBadge0.style.color = "#fbbf24";
+          }
+          if (whyEl0) whyEl0.textContent = (d && d.error) ? ("⚠️ " + d.error) : `⚠️ ${kSym} feed unavailable right now.`;
           if (allWrap) allWrap.style.display = "none";
           return;
         }
@@ -7392,7 +7434,12 @@
           if (allWrap) allWrap.style.display = "none";
           renderSingleCard(d);
         }
-      } catch (e) {}
+      } catch (e) {
+        if (e && e.name === "AbortError") return;
+        if (reqId === _ksnrSeq && whyEl0) {
+          whyEl0.textContent = `⚠️ Network error scanning ${kSym}. Please tap Scan Signal again.`;
+        }
+      }
     }
 
     document.querySelectorAll("#ksnrSymBtns .ksnr-pill-btn").forEach((b) => {
@@ -8333,5 +8380,83 @@
       }
     })();
   </script>
+  <script>
+
+    // === Weekly Real Summary Pro ===
+    (function initWeeklySummaryPro() {
+      const card = document.getElementById("weeklySummaryCard");
+      if (!card) return;
+      let curWeek = "current";
+      const lblEl = document.getElementById("wsWeekLabel");
+      const gridEl = document.getElementById("wsStatsGrid");
+      const preEl = document.getElementById("wsPreviewText");
+      const msgEl = document.getElementById("wsStatusMsg");
+
+      async function loadWeeklySummary(wk) {
+        curWeek = wk || "current";
+        try {
+          const r = await fetch(`/api/weekly_summary?week=${encodeURIComponent(curWeek)}`, { cache: "no-store" });
+          const d = await r.json();
+          if (!d || !d.ok) return;
+          if (lblEl) lblEl.textContent = `សប្ដាហ៍: ${d.week_label} • ទិន្នន័យជាក់ស្ដែង ១០០%`;
+          if (gridEl) {
+            const netCol = d.net_pips >= 0 ? "#4ade80" : "#f87171";
+            gridEl.innerHTML = `
+              <div class="kpi"><div class="lbl">Signals</div><div class="val">${d.total_signals}</div></div>
+              <div class="kpi"><div class="lbl">Full TP</div><div class="val" style="color:#4ade80;">${d.tp_count}</div></div>
+              <div class="kpi"><div class="lbl">BE</div><div class="val" style="color:#fbbf24;">${d.be_count}</div></div>
+              <div class="kpi"><div class="lbl">SL</div><div class="val" style="color:#f87171;">${d.sl_count}</div></div>
+              <div class="kpi"><div class="lbl">Net Pips</div><div class="val" style="color:${netCol};">${d.net_pips >= 0 ? "+" : ""}${d.net_pips}</div></div>
+            `;
+          }
+          if (preEl) preEl.textContent = d.text || "";
+        } catch (_) {}
+      }
+
+      card.querySelectorAll(".ws-week-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          card.querySelectorAll(".ws-week-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          loadWeeklySummary(btn.getAttribute("data-wsweek") || "current");
+        });
+      });
+
+      const copyBtn = document.getElementById("wsCopyBtn");
+      if (copyBtn) {
+        copyBtn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(preEl ? preEl.textContent : "");
+            if (msgEl) { msgEl.style.color = "#4ade80"; msgEl.textContent = "✅ បាន Copy អត្ថបទ Weekly Summary រួចរាល់!"; }
+          } catch (_) {
+            if (msgEl) { msgEl.style.color = "#fbbf24"; msgEl.textContent = "⚠️ សូម Select អត្ថបទខាងលើដើម្បី Copy។"; }
+          }
+        });
+      }
+
+      const sendBtn = document.getElementById("wsSendTgBtn");
+      if (sendBtn) {
+        sendBtn.addEventListener("click", async () => {
+          if (msgEl) { msgEl.style.color = "#38bdf8"; msgEl.textContent = "⏳ កំពុងផ្ញើចូល Telegram..."; }
+          try {
+            const r = await fetch("/api/weekly_summary/send_telegram", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ week: curWeek })
+            });
+            const d = await r.json();
+            if (d && d.ok) {
+              if (msgEl) { msgEl.style.color = "#4ade80"; msgEl.textContent = `✅ បានផ្ញើ Weekly Summary (${d.week_label}) ចូល Telegram ជោគជ័យ!`; }
+            } else {
+              if (msgEl) { msgEl.style.color = "#f87171"; msgEl.textContent = `⚠️ ${(d && d.error) || "មិនអាចផ្ញើចូល Telegram បានទេ។"}`; }
+            }
+          } catch (_) {
+            if (msgEl) { msgEl.style.color = "#f87171"; msgEl.textContent = "⚠️ បញ្ហា Network ពេលផ្ញើ Telegram។"; }
+          }
+        });
+      }
+
+      loadWeeklySummary("current");
+    })();
+  </script>
 </body>
-</html>
+</html>ស
