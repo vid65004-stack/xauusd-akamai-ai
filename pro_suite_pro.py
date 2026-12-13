@@ -22,6 +22,51 @@ ALL_12_SYMBOLS = [
 ]
 
 
+
+def _fmt_bar_time(val):
+    try:
+        if isinstance(val, (int, float)) and val > 1000000000:
+            return datetime.datetime.fromtimestamp(float(val), TZ_KH).strftime("%m-%d %H:%M")
+        return str(val or "")
+    except Exception:
+        return str(val or "")
+
+
+def _get_cloud_candles(symbol, tf, count):
+    rates = mt5_cloud_adapter.copy_rates_from_pos(symbol, tf, 0, count)
+    if not rates:
+        return []
+    out = []
+    for c in rates:
+        if isinstance(c, dict):
+            out.append({
+                "time": _fmt_bar_time(c.get("time")),
+                "open": float(c.get("open", 0)),
+                "high": float(c.get("high", 0)),
+                "low": float(c.get("low", 0)),
+                "close": float(c.get("close", 0)),
+            })
+        else:
+            out.append({
+                "time": _fmt_bar_time(getattr(c, "time", "")),
+                "open": float(getattr(c, "open", 0)),
+                "high": float(getattr(c, "high", 0)),
+                "low": float(getattr(c, "low", 0)),
+                "close": float(getattr(c, "close", 0)),
+            })
+    return out
+
+
+def _get_cloud_price(symbol):
+    tick = mt5_cloud_adapter.symbol_info_tick(symbol)
+    if not tick:
+        return None
+    bid = tick.get("bid") if isinstance(tick, dict) else getattr(tick, "bid", None)
+    if bid is None:
+        return None
+    return round(float(bid), 2 if symbol in ("XAUUSD", "XAGUSD", "USOIL", "NASDAQ", "BTC", "ETH") else 4)
+
+
 def _market_sessions_kh():
     now = datetime.datetime.now(TZ_KH)
     h = now.hour + now.minute / 60.0
@@ -74,7 +119,7 @@ def _ema(vals, period):
 
 
 def _run_real_backtest(symbol="XAUUSD", tf="H1", rr=2.0, lookback=240):
-    candles = mt5_cloud_adapter.fetch_candles_cloud(symbol, tf, count=lookback)
+    candles = _get_cloud_candles(symbol, tf, lookback)
     if not candles or len(candles) < 50:
         return None, "Not enough historical candles available right now."
 
@@ -192,7 +237,7 @@ def _run_real_backtest(symbol="XAUUSD", tf="H1", rr=2.0, lookback=240):
 
 
 def _detect_smc(symbol="XAUUSD", tf="H1"):
-    candles = mt5_cloud_adapter.fetch_candles_cloud(symbol, tf, count=120)
+    candles = _get_cloud_candles(symbol, tf, 120)
     if not candles or len(candles) < 30:
         return None, "Not enough candles for SMC scan."
     highs = [float(c["high"]) for c in candles]
@@ -299,12 +344,12 @@ def create_pro_suite_blueprint():
         pulse = []
         for sym in ("XAUUSD", "BTC", "EURUSD", "NASDAQ"):
             try:
-                q = mt5_cloud_adapter.fetch_quote_cloud(sym)
-                if q and q.get("price"):
+                px = _get_cloud_price(sym)
+                if px is not None:
                     pulse.append({
                         "symbol": sym,
-                        "price": q.get("price"),
-                        "source": q.get("source", "Cloud"),
+                        "price": px,
+                        "source": "24/7 Cloud",
                     })
             except Exception:
                 pass
@@ -377,9 +422,9 @@ def create_pro_suite_blueprint():
         checks = []
         for label, sym in [("Spot Gold Feed", "XAUUSD"), ("Crypto 24/7 (Binance Vision)", "BTC"), ("Forex Feed", "EURUSD")]:
             try:
-                q = mt5_cloud_adapter.fetch_quote_cloud(sym)
-                ok = bool(q and q.get("price"))
-                checks.append({"service": label, "ok": ok, "detail": f"{q.get('price')} ({q.get('source', 'Cloud')})" if ok else "Unavailable"})
+                px = _get_cloud_price(sym)
+                ok = px is not None
+                checks.append({"service": label, "ok": ok, "detail": f"{px} (Live)" if ok else "Unavailable"})
             except Exception as e:
                 checks.append({"service": label, "ok": False, "detail": str(e)})
         return jsonify({"ok": all(c["ok"] for c in checks), "checks": checks, "time_kh": datetime.datetime.now(TZ_KH).strftime("%H:%M:%S ICT")})
