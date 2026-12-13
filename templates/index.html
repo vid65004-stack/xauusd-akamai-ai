@@ -3761,6 +3761,7 @@
       <button class="prod-tab" data-target="macro-radar" type="button">Macro Radar</button>
       <button class="prod-tab" data-target="backtest" type="button">Backtest</button>
       <button class="prod-tab" data-target="smc-engine" type="button">SMC &amp; AI Learn</button>
+      <button class="prod-tab" data-target="iq-exam" type="button">IQ Exam</button>
       <button class="prod-tab" data-target="learn" type="button">Learn</button>
       <button class="prod-tab" data-target="pricing" type="button">Pricing</button>
     </nav>
@@ -4346,6 +4347,71 @@
         <div id="smcOutGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
           <div style="padding:12px;border-radius:12px;background:rgba(15,23,42,0.7);border:1px solid rgba(255,255,255,0.08);font-size:0.82rem;color:#94a3b8;">Click <strong>Scan SMC + Health</strong> to inspect live BOS, FVG, Order Blocks, Strategy Learning, and Feed Canary.</div>
         </div>
+      </div>
+    </section>
+
+    <!-- PRODUCT 8C: AKAMAI Desk — IQ Exam -->
+    <section class="product-section" data-prod="iq-exam" id="proIqExamSection">
+      <div class="card" style="background:linear-gradient(135deg,rgba(15,23,42,0.94),rgba(7,13,24,0.98));border:1px solid rgba(56,189,248,0.22);padding:20px;border-radius:16px;color:#f8fafc;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
+          <div>
+            <h2 style="margin:0;font-size:1.25rem;font-weight:900;color:#ffffff;display:flex;align-items:center;gap:8px;">
+              <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#38bdf8;box-shadow:0 0 10px #38bdf8;"></span>
+              AKAMAI Desk — IQ Exam
+            </h2>
+            <div id="iqExamMeta" style="font-size:0.78rem;color:#94a3b8;margin-top:4px;">Source: Verified Track Record, Daily Journal &amp; Live Cloud Feed Canary</div>
+          </div>
+          <button type="button" id="iqExamRefreshBtn" style="padding:8px 14px;border-radius:10px;border:1px solid rgba(56,189,248,0.35);background:rgba(56,189,248,0.12);color:#7dd3fc;font-weight:800;font-size:0.8rem;cursor:pointer;">↻ Refresh Exam</button>
+        </div>
+
+        <div style="display:grid;grid-template-columns:minmax(150px,190px) 1fr;gap:14px;align-items:stretch;margin-bottom:18px;">
+          <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px;border-radius:14px;background:rgba(15,23,42,0.85);border:1px solid rgba(255,255,255,0.12);text-align:center;">
+            <div id="iqGradeBig" style="font-size:2.6rem;font-weight:900;line-height:1;color:#fbbf24;">—</div>
+            <div id="iqScoreSub" style="font-size:0.78rem;color:#94a3b8;margin-top:8px;">Loading score...</div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;">
+            <div style="padding:14px;border-radius:12px;background:rgba(15,23,42,0.65);border:1px solid rgba(255,255,255,0.08);text-align:center;">
+              <div id="iqWinRate" style="font-size:1.55rem;font-weight:900;color:#4ade80;">—</div>
+              <div id="iqWinRateSub" style="font-size:0.76rem;color:#94a3b8;margin-top:4px;">Win rate</div>
+            </div>
+            <div style="padding:14px;border-radius:12px;background:rgba(15,23,42,0.65);border:1px solid rgba(255,255,255,0.08);text-align:center;">
+              <div id="iqMedianRR" style="font-size:1.55rem;font-weight:900;color:#4ade80;">—</div>
+              <div id="iqMedianRRSub" style="font-size:0.76rem;color:#94a3b8;margin-top:4px;">Median reward-to-risk</div>
+            </div>
+            <div style="padding:14px;border-radius:12px;background:rgba(15,23,42,0.65);border:1px solid rgba(255,255,255,0.08);text-align:center;">
+              <div id="iqPipePct" style="font-size:1.55rem;font-weight:900;color:#4ade80;">—</div>
+              <div id="iqPipeSub" style="font-size:0.76rem;color:#94a3b8;margin-top:4px;">Feed pipeline health</div>
+            </div>
+            <div style="padding:14px;border-radius:12px;background:rgba(15,23,42,0.65);border:1px solid rgba(255,255,255,0.08);text-align:center;">
+              <div id="iqHoldPct" style="font-size:1.55rem;font-weight:900;color:#f8fafc;">—</div>
+              <div id="iqHoldSub" style="font-size:0.76rem;color:#94a3b8;margin-top:4px;">Scans held back (discipline)</div>
+            </div>
+          </div>
+        </div>
+
+        <div style="font-size:0.95rem;font-weight:800;color:#ffffff;margin-bottom:8px;">Report card</div>
+        <div style="overflow-x:auto;border:1px solid rgba(255,255,255,0.08);border-radius:12px;background:rgba(15,23,42,0.55);margin-bottom:18px;">
+          <table style="width:100%;border-collapse:collapse;font-size:0.82rem;text-align:left;">
+            <thead>
+              <tr style="border-bottom:1px solid rgba(255,255,255,0.1);color:#94a3b8;">
+                <th style="padding:10px 12px;">Subject</th>
+                <th style="padding:10px 10px;">Grade</th>
+                <th style="padding:10px 10px;">Weight</th>
+                <th style="padding:10px 12px;">Evidence</th>
+              </tr>
+            </thead>
+            <tbody id="iqReportBody">
+              <tr><td colspan="4" style="padding:12px;color:#94a3b8;">Loading verified report card...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+          <div style="font-size:0.9rem;font-weight:800;color:#ffffff;">Where graded signals went</div>
+          <div id="iqBarCounts" style="font-size:0.78rem;color:#cbd5e1;font-family:monospace;">—</div>
+        </div>
+        <div id="iqSegBar" style="display:flex;height:10px;border-radius:999px;overflow:hidden;background:rgba(255,255,255,0.08);margin-bottom:6px;"></div>
+        <div style="font-size:0.74rem;color:#94a3b8;">Green = Take-Profit (TP) • Red = Stop-Loss (SL) • Gray = Breakeven (BE) • Yellow = Expired/Skipped • Cyan = Active</div>
       </div>
     </section>
 
@@ -8245,6 +8311,11 @@
         <div class="amd-card-ttl">SMC &amp; AI Learn</div>
         <div class="amd-card-sub">BOS · FVG · OB · Canary</div>
       </button>
+      <button type="button" class="amd-card" data-target="iq-exam">
+        <span class="amd-card-ico">📋</span>
+        <div class="amd-card-ttl">IQ Exam</div>
+        <div class="amd-card-sub">AI Desk Report Card</div>
+      </button>
       <button type="button" class="amd-card" data-target="learn">
         <span class="amd-card-ico">🎓</span>
         <div class="amd-card-ttl">Learn</div>
@@ -8975,6 +9046,82 @@
       }
     }
     if (smcBtn) smcBtn.addEventListener("click", runSmcAndLearning);
+
+    async function loadIqExam() {
+      const btn = document.getElementById("iqExamRefreshBtn");
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ Grading..."; }
+      try {
+        const res = await fetch("/api/pro/iq_exam", { cache: "no-store" });
+        const d = await res.json();
+        if (!d.ok) return;
+        const gEl = document.getElementById("iqGradeBig");
+        if (gEl) {
+          gEl.textContent = d.overall_grade || "—";
+          gEl.style.color = (d.weighted_score >= 80) ? "#4ade80" : (d.weighted_score >= 70 ? "#fbbf24" : "#f87171");
+        }
+        const sSub = document.getElementById("iqScoreSub");
+        if (sSub) sSub.textContent = `${d.weighted_score} / 100 weighted`;
+
+        const wrEl = document.getElementById("iqWinRate");
+        if (wrEl) wrEl.textContent = `${d.win_rate}%`;
+        const wrSub = document.getElementById("iqWinRateSub");
+        if (wrSub) wrSub.textContent = `Win rate (${d.decided_trades} decided)`;
+
+        const rrEl = document.getElementById("iqMedianRR");
+        if (rrEl) rrEl.textContent = `${d.median_rr}`;
+        const rrSub = document.getElementById("iqMedianRRSub");
+        if (rrSub) rrSub.textContent = d.rr_samples ? `Median R:R (n=${d.rr_samples})` : "Target R:R geometry";
+
+        const ppEl = document.getElementById("iqPipePct");
+        if (ppEl) {
+          ppEl.textContent = `${d.pipeline_pct}%`;
+          ppEl.style.color = d.pipeline_pct >= 90 ? "#4ade80" : "#fbbf24";
+        }
+        const ppSub = document.getElementById("iqPipeSub");
+        if (ppSub) ppSub.textContent = `Cloud feeds (${d.feed_ok}/${d.feed_total} live)`;
+
+        const hdEl = document.getElementById("iqHoldPct");
+        if (hdEl) hdEl.textContent = `${d.hold_pct}%`;
+        const hdSub = document.getElementById("iqHoldSub");
+        if (hdSub) hdSub.textContent = `Scans held back (${d.total_records} total)`;
+
+        const meta = document.getElementById("iqExamMeta");
+        if (meta && d.updated_kh) meta.textContent = `Source: Verified Track Record & Daily Journal • Graded ${d.updated_kh}`;
+
+        const tbody = document.getElementById("iqReportBody");
+        if (tbody && Array.isArray(d.subjects)) {
+          tbody.innerHTML = d.subjects.map(s => `
+            <tr style="border-bottom:1px solid rgba(255,255,255,0.06);">
+              <td style="padding:10px 12px;font-weight:700;color:#f8fafc;white-space:nowrap;">• ${s.subject}</td>
+              <td style="padding:10px 10px;font-weight:900;color:${s.grade.startsWith('A') ? '#4ade80' : (s.grade.startsWith('B') ? '#fbbf24' : '#f87171')};">${s.grade}</td>
+              <td style="padding:10px 10px;color:#94a3b8;">${s.weight}</td>
+              <td style="padding:10px 12px;color:#cbd5e1;line-height:1.4;">${s.evidence}</td>
+            </tr>
+          `).join("");
+        }
+
+        const b = d.breakdown || {};
+        const totB = (b.tp || 0) + (b.sl || 0) + (b.be || 0) + (b.expired || 0) + (b.active || 0);
+        const cntEl = document.getElementById("iqBarCounts");
+        if (cntEl) cntEl.textContent = `${b.tp || 0} TP • ${b.sl || 0} SL • ${b.be || 0} BE • ${b.expired || 0} expired • ${b.active || 0} active`;
+        const barEl = document.getElementById("iqSegBar");
+        if (barEl && totB > 0) {
+          const segs = [
+            { v: b.tp || 0, c: "#4ade80" },
+            { v: b.sl || 0, c: "#f87171" },
+            { v: b.be || 0, c: "#94a3b8" },
+            { v: b.expired || 0, c: "#fbbf24" },
+            { v: b.active || 0, c: "#38bdf8" },
+          ].filter(x => x.v > 0);
+          barEl.innerHTML = segs.map(x => `<div style="width:${(x.v / totB * 100).toFixed(2)}%;background:${x.c};"></div>`).join("");
+        }
+      } catch (_) {} finally {
+        if (btn) { btn.disabled = false; btn.textContent = "↻ Refresh Exam"; }
+      }
+    }
+    const iqBtn = document.getElementById("iqExamRefreshBtn");
+    if (iqBtn) iqBtn.addEventListener("click", loadIqExam);
+    loadIqExam();
 
     loadMacroRadar();
     setInterval(loadMacroRadar, 60000);
