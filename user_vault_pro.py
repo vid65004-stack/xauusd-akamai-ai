@@ -14,9 +14,14 @@ import threading
 import urllib.request
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-VAULT_JSON = os.path.join(BASE_DIR, "members_unlock.json")
-VAULT_CSV = os.path.join(BASE_DIR, "members_unlock.csv")
-VAULT_TXT = os.path.join(BASE_DIR, "members_unlock.txt")
+DATA_DIR = (os.getenv("DATA_DIR") or BASE_DIR).strip() or BASE_DIR
+try:
+    os.makedirs(DATA_DIR, exist_ok=True)
+except Exception:
+    DATA_DIR = BASE_DIR
+VAULT_JSON = os.path.join(DATA_DIR, "members_unlock.json")
+VAULT_CSV = os.path.join(DATA_DIR, "members_unlock.csv")
+VAULT_TXT = os.path.join(DATA_DIR, "members_unlock.txt")
 TZ_KH = datetime.timezone(datetime.timedelta(hours=7))
 _vault_lock = threading.Lock()
 

@@ -51,9 +51,14 @@ def _sync_vault(key, u, method=None, notify_new=False):
         pass
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-USERS_FILE = os.path.join(BASE_DIR, "users.json")
-PAY_FILE = os.path.join(BASE_DIR, "payment_requests.json")
-_SECRET_FILE = os.path.join(BASE_DIR, ".auth_secret")
+DATA_DIR = (os.getenv("DATA_DIR") or BASE_DIR).strip() or BASE_DIR
+try:
+    os.makedirs(DATA_DIR, exist_ok=True)
+except Exception:
+    DATA_DIR = BASE_DIR
+USERS_FILE = os.path.join(DATA_DIR, "users.json")
+PAY_FILE = os.path.join(DATA_DIR, "payment_requests.json")
+_SECRET_FILE = os.path.join(DATA_DIR, ".auth_secret")
 TZ_KH = datetime.timezone(datetime.timedelta(hours=7))
 
 FOUNDER_EMAIL = os.getenv("FOUNDER_EMAIL", "vid65004@gmail.com").strip().lower()
@@ -337,8 +342,10 @@ def _verify_pw(password, stored):
         return False
 
 
-def _sign_token(email, name, role, exp_ts):
-    payload = f"{email}|{name}|{role}|{exp_ts}"
+def _sign_token(email, name, role, exp_ts, approved=False, plan="free"):
+    ap_i = "1" if approved else "0"
+    pl = (plan or "free").lower()
+    payload = f"{email}|{name}|{role}|{exp_ts}|{ap_i}|{pl}"
     sig = hmac.new(_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
     return f"{payload}|{sig}"
 
@@ -347,14 +354,24 @@ def _verify_token(token):
     if not token:
         return None
     try:
-        email, name, role, exp_s, sig = token.rsplit("|", 4)
-        payload = f"{email}|{name}|{role}|{exp_s}"
+        parts = token.split("|")
+        if len(parts) == 5:
+            email, name, role, exp_s, sig = parts
+            payload = f"{email}|{name}|{role}|{exp_s}"
+            approved, plan = False, "free"
+        elif len(parts) == 7:
+            email, name, role, exp_s, ap_i, pl, sig = parts
+            payload = f"{email}|{name}|{role}|{exp_s}|{ap_i}|{pl}"
+            approved = (ap_i == "1")
+            plan = (pl or "free").lower()
+        else:
+            return None
         expected = hmac.new(_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(sig, expected):
             return None
         if int(exp_s) < int(time.time()):
             return None
-        return {"email": email, "name": name, "role": role}
+        return {"email": email, "name": name, "role": role, "approved": approved, "plan": plan}
     except Exception:
         return None
 
@@ -394,7 +411,21 @@ def _current_user_state():
     users = _load_users()
     u = users.get(sess["email"])
     if not u:
-        return None
+        # Auto-restore user session & unlocked plan if Render redeploy wiped ephemeral users.json
+        restored_ap = bool(sess.get("approved", False))
+        restored_plan = (sess.get("plan") or "free").lower() if restored_ap else "free"
+        u = {
+            "name": sess.get("name") or sess["email"].split("@")[0],
+            "role": sess.get("role") or "user",
+            "approved": restored_ap,
+            "plan": restored_plan,
+            "requested_plan": restored_plan if restored_ap else "",
+            "created_at": int(time.time()),
+            "restored_from_session": True,
+        }
+        users[sess["email"]] = u
+        _save_users(users)
+        _sync_vault(sess["email"], u)
     approved = bool(u.get("approved", False))
     plan = (u.get("plan") or ("pro" if approved else "free")).lower() if approved else "free"
     return {
@@ -562,7 +593,7 @@ def create_auth_blueprint():
         role = u.get("role", "user")
         approved = bool(u.get("approved", False))
         plan = (u.get("plan") or ("pro" if approved else "free")).lower() if approved else "free"
-        tok = _sign_token(email, u["name"], role, int(time.time()) + ttl)
+        tok = _sign_token(email, u["name"], role, int(time.time()) + ttl, approved=approved, plan=plan)
         resp = make_response(jsonify({
             "ok": True,
             "user": {"email": email, "name": u["name"], "role": role, "approved": approved, "plan": plan, "requested_plan": (u.get("requested_plan") or "").lower()},
@@ -613,7 +644,7 @@ def create_auth_blueprint():
         role = u.get("role", "user")
         approved = bool(u.get("approved", False))
         plan = (u.get("plan") or ("pro" if approved else "free")).lower() if approved else "free"
-        tok = _sign_token(email, u.get("name", email.split("@")[0]), role, int(time.time()) + 30 * 86400)
+        tok = _sign_token(email, u.get("name", email.split("@")[0]), role, int(time.time()) + 30 * 86400, approved=approved, plan=plan)
         resp = make_response(jsonify({
             "ok": True,
             "user": {"email": email, "name": u.get("name", email.split("@")[0]), "role": role, "approved": approved, "plan": plan},
