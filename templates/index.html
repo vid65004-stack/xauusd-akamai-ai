@@ -3760,6 +3760,7 @@
       <button class="prod-tab" data-target="market-analysis" type="button">Market Analysis</button>
       <button class="prod-tab" data-target="macro-radar" type="button">Macro Radar</button>
       <button class="prod-tab" data-target="backtest" type="button">Backtest</button>
+      <button class="prod-tab" data-target="smc-engine" type="button">SMC &amp; AI Learn</button>
       <button class="prod-tab" data-target="learn" type="button">Learn</button>
       <button class="prod-tab" data-target="pricing" type="button">Pricing</button>
     </nav>
@@ -4319,6 +4320,32 @@
         </div>
         <div id="btStatsGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px;"></div>
         <div id="btTradesWrap" style="overflow-x:auto;font-size:0.82rem;color:#cbd5e1;">Click <strong>Run Real Backtest</strong> to simulate real historical candle entries &amp; exits.</div>
+      </div>
+    </section>
+
+    <!-- PRODUCT 8B: SMC Engine, AI Self-Learning & System Canary -->
+    <section class="product-section" data-product="smc-engine" style="margin-top:18px;">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">
+            <span class="dot" style="background:#22d3ee;box-shadow:0 0 10px #22d3ee;"></span>
+            <span>SMC Structure, AI Self-Learning &amp; Feed Canary</span>
+          </div>
+          <button id="smcRunBtn" type="button" class="pay-submit-btn" style="width:auto;margin:0;padding:7px 14px;font-size:0.78rem;">⚡ Scan SMC + Health</button>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+          <select id="smcSym" class="auth-input" style="width:auto;min-width:120px;margin:0;">
+            <option value="XAUUSD">XAUUSD</option><option value="XAGUSD">XAGUSD</option><option value="USOIL">USOIL</option><option value="NASDAQ">NASDAQ</option>
+            <option value="EURUSD">EURUSD</option><option value="GBPUSD">GBPUSD</option><option value="USDJPY">USDJPY</option>
+            <option value="BTC">BTC</option><option value="ETH">ETH</option><option value="SOL">SOL</option><option value="BNB">BNB</option><option value="XRP">XRP</option>
+          </select>
+          <select id="smcTf" class="auth-input" style="width:auto;min-width:90px;margin:0;">
+            <option value="M15">M15</option><option value="H1" selected>H1</option><option value="H4">H4</option>
+          </select>
+        </div>
+        <div id="smcOutGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
+          <div style="padding:12px;border-radius:12px;background:rgba(15,23,42,0.7);border:1px solid rgba(255,255,255,0.08);font-size:0.82rem;color:#94a3b8;">Click <strong>Scan SMC + Health</strong> to inspect live BOS, FVG, Order Blocks, Strategy Learning, and Feed Canary.</div>
+        </div>
       </div>
     </section>
 
@@ -6907,7 +6934,9 @@
       ["Sign in", "ចូលគណនី"],
       ["Macro Radar", "រ៉ាដាម៉ាក្រូ"],
       ["Backtest", "តេស្តយុទ្ធសាស្ត្រ"],
+      ["SMC & AI Learn", "SMC & ការរៀនរបស់ AI"],
       ["Learn", "មេរៀនជួញដូរ"],
+      ["SMC Structure, AI Self-Learning & Feed Canary", "រចនាសម្ព័ន្ធ SMC, AI រៀនដោយស្វ័យប្រវត្តិ និងស្ថានភាពប្រព័ន្ធ"],
       ["Macro Radar & Live Sessions", "រ៉ាដាម៉ាក្រូ និងម៉ោងទីផ្សារផ្ទាល់"],
       ["Strategy Backtest (Real Historical Candles)", "តេស្តយុទ្ធសាស្ត្រលើទិន្នន័យប្រវត្តិសាស្ត្រពិត"],
       ["Trading Academy & Pro Guides", "បណ្ណាល័យមេរៀន និងការណែនាំជួញដូរ"],
@@ -8829,6 +8858,47 @@
         } catch (_) {}
       });
     }
+
+    const smcBtn = document.getElementById("smcRunBtn");
+    async function runSmcAndLearning() {
+      const sym = document.getElementById("smcSym")?.value || "XAUUSD";
+      const tf = document.getElementById("smcTf")?.value || "H1";
+      const out = document.getElementById("smcOutGrid");
+      if (smcBtn) { smcBtn.disabled = true; smcBtn.textContent = "⏳ Scanning..."; }
+      try {
+        const [rSmc, rLearn, rCan] = await Promise.all([
+          fetch("/api/pro/smc_scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ symbol: sym, tf }) }).then(r => r.json()),
+          fetch("/api/pro/strategy_learning", { cache: "no-store" }).then(r => r.json()),
+          fetch("/api/pro/canary", { cache: "no-store" }).then(r => r.json()),
+        ]);
+        if (out) {
+          const smcHtml = rSmc && rSmc.ok ? `
+            <div style="padding:12px;border-radius:12px;background:rgba(15,23,42,0.75);border:1px solid rgba(34,211,238,0.3);">
+              <div style="font-weight:800;color:#22d3ee;margin-bottom:6px;">SMC (${rSmc.symbol} · ${rSmc.tf})</div>
+              <div style="font-size:0.82rem;color:#e2e8f0;">Structure: <strong>${rSmc.structure}</strong></div>
+              <div style="font-size:0.8rem;color:#fbbf24;margin:4px 0;">Sweep: ${rSmc.sweep}</div>
+              <div style="font-size:0.78rem;color:#94a3b8;margin-top:6px;"><strong>FVGs:</strong> ${(rSmc.fvgs || []).map(f => `${f.type} (${f.low}–${f.high})`).join(" • ") || "None"}</div>
+              <div style="font-size:0.78rem;color:#94a3b8;margin-top:4px;"><strong>Order Blocks:</strong> ${(rSmc.order_blocks || []).map(o => `${o.type} (${o.zone})`).join(" • ") || "None"}</div>
+            </div>` : "";
+          const learnRows = (rLearn && rLearn.symbols) || [];
+          const learnHtml = `
+            <div style="padding:12px;border-radius:12px;background:rgba(15,23,42,0.75);border:1px solid rgba(168,85,247,0.3);">
+              <div style="font-weight:800;color:#c084fc;margin-bottom:6px;">AI Self-Learning (Real Track Record)</div>
+              ${learnRows.length ? learnRows.slice(0, 6).map(s => `<div style="display:flex;justify-content:space-between;font-size:0.78rem;padding:3px 0;border-bottom:1px solid rgba(255,255,255,0.05);"><span><strong>${s.symbol}</strong> (${s.wins}W/${s.losses}L)</span><span style="color:${s.win_rate >= 55 ? "#4ade80" : "#fbbf24"};font-weight:700;">${s.win_rate}% · ${s.gate}</span></div>`).join("") : "<div style='font-size:0.8rem;color:#94a3b8;'>Collecting closed trades for learning...</div>"}
+            </div>`;
+          const canChecks = (rCan && rCan.checks) || [];
+          const canHtml = `
+            <div style="padding:12px;border-radius:12px;background:rgba(15,23,42,0.75);border:1px solid rgba(74,222,128,0.3);">
+              <div style="font-weight:800;color:#4ade80;margin-bottom:6px;">System Feed Canary</div>
+              ${canChecks.map(c => `<div style="display:flex;justify-content:space-between;font-size:0.78rem;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.05);"><span>${c.service}</span><span style="color:${c.ok ? "#4ade80" : "#f87171"};font-weight:700;">${c.ok ? "OK" : "ERR"} (${c.detail})</span></div>`).join("")}
+            </div>`;
+          out.innerHTML = smcHtml + learnHtml + canHtml;
+        }
+      } catch (_) {} finally {
+        if (smcBtn) { smcBtn.disabled = false; smcBtn.textContent = "⚡ Scan SMC + Health"; }
+      }
+    }
+    if (smcBtn) smcBtn.addEventListener("click", runSmcAndLearning);
 
     loadMacroRadar();
     setInterval(loadMacroRadar, 60000);
