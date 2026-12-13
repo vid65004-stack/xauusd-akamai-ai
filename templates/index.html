@@ -3758,8 +3758,22 @@
       <button class="prod-tab" data-target="track-record" type="button">Track Record</button>
       <button class="prod-tab" data-target="certificates" type="button">Certificates</button>
       <button class="prod-tab" data-target="market-analysis" type="button">Market Analysis</button>
+      <button class="prod-tab" data-target="macro-radar" type="button">Macro Radar</button>
+      <button class="prod-tab" data-target="backtest" type="button">Backtest</button>
+      <button class="prod-tab" data-target="learn" type="button">Learn</button>
       <button class="prod-tab" data-target="pricing" type="button">Pricing</button>
     </nav>
+
+    <div id="akamaiTrustStrip" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 16px;margin:0 0 12px;border-radius:12px;background:linear-gradient(90deg,rgba(15,23,42,0.92),rgba(30,41,59,0.75));border:1px solid rgba(251,191,36,0.22);font-size:0.8rem;">
+      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;color:#cbd5e1;">
+        <span style="color:#4ade80;font-weight:800;">✓ 100% Verified Outcomes</span>
+        <span>•</span>
+        <span style="color:#fbbf24;font-weight:700;">⚡ 12 Pairs · 24/7 Cloud</span>
+        <span>•</span>
+        <span id="trustSessionText" style="color:#38bdf8;font-weight:700;">📡 Loading Live Sessions...</span>
+      </div>
+      <button id="claimTrialBtn" type="button" style="padding:6px 14px;border-radius:999px;border:1px solid rgba(251,191,36,0.55);background:linear-gradient(135deg,rgba(251,191,36,0.2),rgba(245,158,11,0.1));color:#fde68a;font-weight:800;font-size:0.78rem;cursor:pointer;">🎁 Claim 24h Free VIP Trial</button>
+    </div>
 
     <div id="errBanner" class="err-banner"></div>
     <div id="newsBanner" class="news-banner"></div>
@@ -4246,6 +4260,94 @@
               </ul>
             </div>
             <button class="secondary" type="button" onclick="alert('Contact admin to activate VIP Desk configuration.')">Request VIP</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PRODUCT 7: Macro Radar & Sessions -->
+    <section class="product-section" data-product="macro-radar" style="margin-top:18px;">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">
+            <span class="dot" style="background:#38bdf8;box-shadow:0 0 10px #38bdf8;"></span>
+            <span>Macro Radar &amp; Live Sessions</span>
+          </div>
+          <span id="radarKillzoneBadge" style="font-size:0.78rem;font-weight:800;padding:4px 10px;border-radius:999px;background:rgba(56,189,248,0.15);color:#38bdf8;border:1px solid rgba(56,189,248,0.35);">Loading Killzone...</span>
+        </div>
+        <div id="radarSessionsGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:14px;"></div>
+        <div id="radarPulseGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;"></div>
+      </div>
+    </section>
+
+    <!-- PRODUCT 8: Real Historical Backtest -->
+    <section class="product-section" data-product="backtest" style="margin-top:18px;">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">
+            <span class="dot" style="background:#a855f7;box-shadow:0 0 10px #a855f7;"></span>
+            <span>Strategy Backtest (Real Historical Candles)</span>
+          </div>
+          <span style="font-size:0.75rem;color:#94a3b8;">240-Bar Cloud OHLCV</span>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
+          <select id="btSym" class="auth-input" style="width:auto;min-width:120px;margin:0;">
+            <option value="XAUUSD">XAUUSD</option>
+            <option value="XAGUSD">XAGUSD</option>
+            <option value="USOIL">USOIL</option>
+            <option value="NASDAQ">NASDAQ</option>
+            <option value="EURUSD">EURUSD</option>
+            <option value="GBPUSD">GBPUSD</option>
+            <option value="USDJPY">USDJPY</option>
+            <option value="BTC">BTC</option>
+            <option value="ETH">ETH</option>
+            <option value="SOL">SOL</option>
+            <option value="BNB">BNB</option>
+            <option value="XRP">XRP</option>
+          </select>
+          <select id="btTf" class="auth-input" style="width:auto;min-width:90px;margin:0;">
+            <option value="M15">M15</option>
+            <option value="H1" selected>H1</option>
+            <option value="H4">H4</option>
+          </select>
+          <select id="btRr" class="auth-input" style="width:auto;min-width:95px;margin:0;">
+            <option value="1.5">R:R 1:1.5</option>
+            <option value="2.0" selected>R:R 1:2</option>
+            <option value="3.0">R:R 1:3</option>
+          </select>
+          <button id="btRunBtn" type="button" class="pay-submit-btn" style="width:auto;margin:0;padding:10px 18px;">▶ Run Real Backtest</button>
+        </div>
+        <div id="btStatsGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px;"></div>
+        <div id="btTradesWrap" style="overflow-x:auto;font-size:0.82rem;color:#cbd5e1;">Click <strong>Run Real Backtest</strong> to simulate real historical candle entries &amp; exits.</div>
+      </div>
+    </section>
+
+    <!-- PRODUCT 9: Trading Academy & Learn -->
+    <section class="product-section" data-product="learn" style="margin-top:18px;">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">
+            <span class="dot" style="background:#f59e0b;box-shadow:0 0 10px #f59e0b;"></span>
+            <span>Trading Academy &amp; Pro Guides</span>
+          </div>
+          <span style="font-size:0.75rem;color:#fbbf24;font-weight:700;">Free Education</span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;">
+          <div style="padding:14px;border-radius:12px;background:rgba(15,23,42,0.7);border:1px solid rgba(255,255,255,0.08);">
+            <div style="font-weight:800;color:#fbbf24;margin-bottom:6px;">1. K-SNR &amp; Asia Sweep</div>
+            <div style="font-size:0.82rem;color:#cbd5e1;line-height:1.5;">Wait for price to sweep Asian High/Low liquidity during London or NY Killzone before entering on M5/M15 confirmation.</div>
+          </div>
+          <div style="padding:14px;border-radius:12px;background:rgba(15,23,42,0.7);border:1px solid rgba(255,255,255,0.08);">
+            <div style="font-weight:800;color:#38bdf8;margin-bottom:6px;">2. 1% Risk &amp; Lot Control</div>
+            <div style="font-size:0.82rem;color:#cbd5e1;line-height:1.5;">Always use the Lot Size Calculator before opening a trade. Never risk more than 1%–2% per setup, and respect 3-SL Cooldown.</div>
+          </div>
+          <div style="padding:14px;border-radius:12px;background:rgba(15,23,42,0.7);border:1px solid rgba(255,255,255,0.08);">
+            <div style="font-weight:800;color:#4ade80;margin-bottom:6px;">3. 3-Stage USD News</div>
+            <div style="font-size:0.82rem;color:#cbd5e1;line-height:1.5;">Avoid wide spreads 5 minutes before CPI/FOMC. Trade the post-news direction once Actual vs Forecast confirms momentum.</div>
+          </div>
+          <div style="padding:14px;border-radius:12px;background:rgba(15,23,42,0.7);border:1px solid rgba(255,255,255,0.08);">
+            <div style="font-weight:800;color:#c084fc;margin-bottom:6px;">4. Gold Pip Standard</div>
+            <div style="font-size:0.82rem;color:#cbd5e1;line-height:1.5;">For XAUUSD, $1.00 price move = 10 pips. Track all TP1, TP2, TP3, and SL targets transparently in Track Record &amp; Weekly Summary.</div>
           </div>
         </div>
       </div>
@@ -6322,6 +6424,7 @@
       renderAuthNav();
       applyLockState(Boolean(currentUser && currentUser.approved));
     }
+    window.__akamaiRefreshAuth = checkAuth;
 
     document.getElementById("authCloseBtn").addEventListener("click", closeModal);
     backdrop.addEventListener("click", (e) => { if (e.target === backdrop) closeModal(); });
@@ -6801,7 +6904,18 @@
       ["Welcome back", "សូមស្វាគមន៍មកវិញ"],
       ["Create account", "បង្កើតគណនីថ្មី"],
       ["Sign in to access your trading desk.", "ចូលគណនីដើម្បីប្រើប្រាស់ប្រព័ន្ធជួញដូរ។"],
-      ["Sign in", "ចូលគណនី"]
+      ["Sign in", "ចូលគណនី"],
+      ["Macro Radar", "រ៉ាដាម៉ាក្រូ"],
+      ["Backtest", "តេស្តយុទ្ធសាស្ត្រ"],
+      ["Learn", "មេរៀនជួញដូរ"],
+      ["Macro Radar & Live Sessions", "រ៉ាដាម៉ាក្រូ និងម៉ោងទីផ្សារផ្ទាល់"],
+      ["Strategy Backtest (Real Historical Candles)", "តេស្តយុទ្ធសាស្ត្រលើទិន្នន័យប្រវត្តិសាស្ត្រពិត"],
+      ["Trading Academy & Pro Guides", "បណ្ណាល័យមេរៀន និងការណែនាំជួញដូរ"],
+      ["🎁 Claim 24h Free VIP Trial", "🎁 ទទួលសាកល្បង VIP ២៤ម៉ោងឥតគិតថ្លៃ"],
+      ["▶ Run Real Backtest", "▶ ចាប់ផ្តើមតេស្ត"],
+      ["⏳ Scan Dynamic KHQR on the Left to Pay", "⏳ សូមស្កេន KHQR នៅខាងឆ្វេងដើម្បីបង់ប្រាក់"],
+      ["🔄 Check Payment Now", "🔄 ពិនិត្យការបង់ប្រាក់ឥឡូវនេះ"],
+      ["🎉 Payment Verified! Account Unlocked", "🎉 ផ្ទៀងផ្ទាត់ការបង់ប្រាក់ជោគជ័យ! គណនីត្រូវបាន Unlock"]
     ];
 
     const enToKm = new Map(PAIRS.map(([e, k]) => [e, k]));
@@ -7200,14 +7314,24 @@
           </div>
 
           <div id="paySuccessArea" style="display:none;padding:6px 0;">
-            <div style="padding:16px;border-radius:14px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);color:#d1fae5;font-size:0.86rem;line-height:1.55;">
-              <div style="font-size:1rem;font-weight:800;color:#4ade80;margin-bottom:4px;">✅ Payment Proof Submitted!</div>
-              Order Reference: <strong id="payDoneRef" style="color:#fff;"></strong><br/>
-              Send your payment receipt (Slip) to <strong>Dev · Founder</strong> on Telegram to unlock instantly.
+            <div id="payStaticDoneBox">
+              <div style="padding:16px;border-radius:14px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);color:#d1fae5;font-size:0.86rem;line-height:1.55;">
+                <div style="font-size:1rem;font-weight:800;color:#4ade80;margin-bottom:4px;">✅ Payment Proof Submitted!</div>
+                Order Reference: <strong id="payDoneRef" style="color:#fff;"></strong><br/>
+                Send your payment receipt (Slip) to <strong>Dev · Founder</strong> on Telegram to unlock instantly.
+              </div>
+              <a class="pay-tg-btn" href="https://t.me/+V4OmrtIn_bA0MGZl" target="_blank" rel="noopener noreferrer">
+                Send Slip to Dev · Founder on Telegram ↗
+              </a>
             </div>
-            <a class="pay-tg-btn" href="https://t.me/+V4OmrtIn_bA0MGZl" target="_blank" rel="noopener noreferrer">
-              Send Slip to Dev · Founder on Telegram ↗
-            </a>
+            <div id="payBakongBox" style="display:none;">
+              <div id="payBakongCard" style="padding:16px;border-radius:14px;background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.35);color:#e2e8f0;font-size:0.86rem;line-height:1.6;">
+                <div id="payBakongTitle" style="font-size:1rem;font-weight:800;color:#38bdf8;margin-bottom:4px;">⏳ Scan Dynamic KHQR on the Left to Pay</div>
+                <div id="payBakongDesc">Waiting for Bakong payment verification... <strong id="payBakongTimer" style="color:#fbbf24;">10:00</strong></div>
+                <div style="margin-top:6px;font-size:0.78rem;color:#94a3b8;">Ref: <strong id="payBakongRef" style="color:#fff;"></strong></div>
+              </div>
+              <button id="payCheckNowBtn" type="button" class="pay-submit-btn" style="margin-top:10px;background:linear-gradient(135deg,#0284c7,#0369a1);">🔄 Check Payment Now</button>
+            </div>
           </div>
         </div>
       </div>
@@ -7242,9 +7366,27 @@
       if (descEl) descEl.textContent = activeCycle === "yearly" ? "Full access for 12 months" : "Full access for 1 month";
     }
 
-    closeBtn.addEventListener("click", () => { backdrop.style.display = "none"; });
+    let bakongPollTimer = null;
+    let bakongCountdownTimer = null;
+    let activeMd5 = "";
+    const qrImgEl = document.getElementById("payQrImg");
+    if (qrImgEl && !qrImgEl.dataset.staticSrc) {
+      qrImgEl.dataset.staticSrc = qrImgEl.src;
+    }
+
+    function stopBakongTimers() {
+      if (bakongPollTimer) { clearInterval(bakongPollTimer); bakongPollTimer = null; }
+      if (bakongCountdownTimer) { clearInterval(bakongCountdownTimer); bakongCountdownTimer = null; }
+    }
+
+    function closePayModal() {
+      stopBakongTimers();
+      backdrop.style.display = "none";
+    }
+
+    closeBtn.addEventListener("click", closePayModal);
     backdrop.addEventListener("click", (e) => {
-      if (e.target === backdrop) backdrop.style.display = "none";
+      if (e.target === backdrop) closePayModal();
     });
 
     cycleRow.querySelectorAll(".pay-cycle-btn").forEach((b) => {
@@ -7256,6 +7398,52 @@
       });
     });
 
+    async function pollBakongStatus() {
+      if (!activeMd5 && !activeRef) return;
+      try {
+        const r = await fetch("/api/pay/check_status", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ md5: activeMd5, ref: activeRef })
+        });
+        const d = await r.json();
+        const card = document.getElementById("payBakongCard");
+        const title = document.getElementById("payBakongTitle");
+        const desc = document.getElementById("payBakongDesc");
+        const checkBtn = document.getElementById("payCheckNowBtn");
+        if (d && d.status === "PAID") {
+          stopBakongTimers();
+          if (card) {
+            card.style.background = "rgba(16,185,129,0.16)";
+            card.style.borderColor = "rgba(16,185,129,0.55)";
+          }
+          if (title) {
+            title.style.color = "#4ade80";
+            title.textContent = "🎉 Payment Verified! Account Unlocked";
+          }
+          if (desc) {
+            desc.innerHTML = `Your <strong>${(d.plan || activeTier.name).toUpperCase()}</strong> plan is now active and unlocked automatically!`;
+          }
+          if (checkBtn) checkBtn.style.display = "none";
+          if (window.__akamaiRefreshAuth) {
+            await window.__akamaiRefreshAuth();
+          }
+        } else if (d && d.status === "EXPIRED") {
+          stopBakongTimers();
+          if (title) {
+            title.style.color = "#f87171";
+            title.textContent = "⌛ KHQR Expired";
+          }
+          if (desc) desc.textContent = "Please close and generate a new KHQR to pay.";
+        }
+      } catch (_) {}
+    }
+
+    const checkNowBtn = document.getElementById("payCheckNowBtn");
+    if (checkNowBtn) {
+      checkNowBtn.addEventListener("click", pollBakongStatus);
+    }
+
     document.getElementById("paySubmitBtn").addEventListener("click", async () => {
       const email = document.getElementById("payEmail").value.trim();
       const password = document.getElementById("payPassword").value;
@@ -7264,8 +7452,9 @@
         errEl.textContent = "Please enter both Email and Password to confirm payment.";
         return;
       }
+      stopBakongTimers();
       try {
-        const r = await fetch("/api/auth/payment_request", {
+        const r = await fetch("/api/pay/create_khqr", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -7279,9 +7468,34 @@
         });
         const d = await r.json();
         if (d && d.ok) {
-          document.getElementById("payDoneRef").textContent = activeRef;
           formArea.style.display = "none";
           successArea.style.display = "block";
+          const staticBox = document.getElementById("payStaticDoneBox");
+          const bakongBox = document.getElementById("payBakongBox");
+          if (d.mode === "bakong_dynamic" && d.qr_data_uri) {
+            activeMd5 = d.md5 || "";
+            if (qrImgEl) qrImgEl.src = d.qr_data_uri;
+            if (staticBox) staticBox.style.display = "none";
+            if (bakongBox) bakongBox.style.display = "block";
+            const bRef = document.getElementById("payBakongRef");
+            if (bRef) bRef.textContent = d.ref || activeRef;
+            const checkBtn = document.getElementById("payCheckNowBtn");
+            if (checkBtn) checkBtn.style.display = "block";
+            let rem = Number(d.expires_in || 600);
+            const timerEl = document.getElementById("payBakongTimer");
+            bakongCountdownTimer = setInterval(() => {
+              rem = Math.max(0, rem - 1);
+              const mm = String(Math.floor(rem / 60)).padStart(2, "0");
+              const ss = String(rem % 60).padStart(2, "0");
+              if (timerEl) timerEl.textContent = `${mm}:${ss}`;
+              if (rem <= 0) stopBakongTimers();
+            }, 1000);
+            bakongPollTimer = setInterval(pollBakongStatus, 3000);
+          } else {
+            if (staticBox) staticBox.style.display = "block";
+            if (bakongBox) bakongBox.style.display = "none";
+            document.getElementById("payDoneRef").textContent = d.ref || activeRef;
+          }
         } else {
           errEl.textContent = (d && d.error) || "Could not confirm payment. Check your Email & Password.";
         }
@@ -7291,6 +7505,13 @@
     });
 
     window.__akamaiOpenPaymentModal = (tier) => {
+      stopBakongTimers();
+      activeMd5 = "";
+      if (qrImgEl && qrImgEl.dataset.staticSrc) qrImgEl.src = qrImgEl.dataset.staticSrc;
+      const staticBox = document.getElementById("payStaticDoneBox");
+      const bakongBox = document.getElementById("payBakongBox");
+      if (staticBox) staticBox.style.display = "block";
+      if (bakongBox) bakongBox.style.display = "none";
       activeTier = tier || { name: "Pro", price: "$49" };
       activeCycle = "monthly";
       activeRef = "AKM-" + activeTier.name.toUpperCase() + "-" + Math.floor(1000 + Math.random() * 9000);
@@ -8486,6 +8707,132 @@
 
       loadWeeklySummary("current");
     })();
+  </script>
+  <script>
+  (function initProSuite() {
+    async function loadMacroRadar() {
+      try {
+        const r = await fetch("/api/pro/macro_radar", { cache: "no-store" });
+        const d = await r.json();
+        if (!d || !d.ok) return;
+        const kz = document.getElementById("radarKillzoneBadge");
+        if (kz) kz.textContent = `${d.killzone} • ${d.time_kh}`;
+        const ts = document.getElementById("trustSessionText");
+        if (ts) ts.textContent = `📡 ${d.killzone} (${d.time_kh})`;
+
+        const sg = document.getElementById("radarSessionsGrid");
+        if (sg && Array.isArray(d.sessions)) {
+          sg.innerHTML = d.sessions.map((s) => `
+            <div style="padding:12px;border-radius:12px;background:rgba(15,23,42,0.72);border:1px solid ${s.open ? "rgba(74,222,128,0.35)" : "rgba(255,255,255,0.08)"};">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <strong style="color:#fff;font-size:0.88rem;">${s.name}</strong>
+                <span style="font-size:0.72rem;font-weight:800;padding:2px 8px;border-radius:999px;background:${s.open ? "rgba(74,222,128,0.16)" : "rgba(148,163,184,0.14)"};color:${s.open ? "#4ade80" : "#94a3b8"};">${s.open ? "OPEN" : "CLOSED"}</span>
+              </div>
+              <div style="font-size:0.76rem;color:#94a3b8;">${s.hours}</div>
+            </div>
+          `).join("");
+        }
+
+        const pg = document.getElementById("radarPulseGrid");
+        if (pg && Array.isArray(d.pulse)) {
+          pg.innerHTML = d.pulse.map((p) => `
+            <div style="padding:10px 12px;border-radius:10px;background:rgba(30,41,59,0.55);border:1px solid rgba(255,255,255,0.07);">
+              <div style="font-size:0.74rem;color:#94a3b8;font-weight:700;">${p.symbol}</div>
+              <div style="font-size:1.05rem;font-weight:800;color:#fbbf24;">${p.price}</div>
+              <div style="font-size:0.68rem;color:#64748b;">${p.source}</div>
+            </div>
+          `).join("");
+        }
+      } catch (_) {}
+    }
+
+    const btBtn = document.getElementById("btRunBtn");
+    if (btBtn) {
+      btBtn.addEventListener("click", async () => {
+        const sym = document.getElementById("btSym")?.value || "XAUUSD";
+        const tf = document.getElementById("btTf")?.value || "H1";
+        const rr = document.getElementById("btRr")?.value || "2.0";
+        const wrap = document.getElementById("btTradesWrap");
+        const sg = document.getElementById("btStatsGrid");
+        btBtn.disabled = true;
+        btBtn.textContent = "⏳ Running...";
+        try {
+          const r = await fetch("/api/pro/backtest", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ symbol: sym, tf, rr })
+          });
+          const d = await r.json();
+          if (d && d.ok) {
+            if (sg) {
+              sg.innerHTML = [
+                ["Trades", d.total_trades, "#e2e8f0"],
+                ["Win Rate", d.win_rate + "%", d.win_rate >= 50 ? "#4ade80" : "#fbbf24"],
+                ["Wins / Losses", `${d.wins}W / ${d.losses}L`, "#38bdf8"],
+                ["Net Pips", (d.net_pips >= 0 ? "+" : "") + d.net_pips, d.net_pips >= 0 ? "#4ade80" : "#f87171"],
+                ["Profit Factor", d.profit_factor, "#fbbf24"],
+                ["Max DD (Pips)", d.max_dd_pips, "#f87171"],
+              ].map(([k, v, c]) => `
+                <div style="padding:10px 12px;border-radius:10px;background:rgba(15,23,42,0.75);border:1px solid rgba(255,255,255,0.08);">
+                  <div style="font-size:0.72rem;color:#94a3b8;">${k}</div>
+                  <div style="font-size:1.05rem;font-weight:800;color:${c};">${v}</div>
+                </div>
+              `).join("");
+            }
+            if (wrap) {
+              if (!d.trades || !d.trades.length) {
+                wrap.innerHTML = "No closed EMA/swing setups found in this lookback window.";
+              } else {
+                wrap.innerHTML = `<table style="width:100%;border-collapse:collapse;">
+                  <thead><tr style="border-bottom:1px solid rgba(255,255,255,0.12);color:#94a3b8;text-align:left;">
+                    <th style="padding:6px;">Time</th><th style="padding:6px;">Side</th><th style="padding:6px;">Entry</th><th style="padding:6px;">SL</th><th style="padding:6px;">TP</th><th style="padding:6px;">Result</th><th style="padding:6px;">Pips</th>
+                  </tr></thead>
+                  <tbody>${d.trades.map((t) => `
+                    <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
+                      <td style="padding:6px;color:#94a3b8;">${t.time}</td>
+                      <td style="padding:6px;font-weight:800;color:${t.side === "BUY" ? "#4ade80" : "#f87171"};">${t.side}</td>
+                      <td style="padding:6px;">${t.entry}</td>
+                      <td style="padding:6px;">${t.sl}</td>
+                      <td style="padding:6px;">${t.tp}</td>
+                      <td style="padding:6px;font-weight:800;color:${t.outcome === "TP" ? "#4ade80" : "#f87171"};">${t.outcome}</td>
+                      <td style="padding:6px;font-weight:800;color:${t.pips >= 0 ? "#4ade80" : "#f87171"};">${t.pips >= 0 ? "+" : ""}${t.pips}</td>
+                    </tr>`).join("")}
+                  </tbody></table>`;
+              }
+            }
+          } else if (wrap) {
+            wrap.textContent = (d && d.error) || "Backtest failed.";
+          }
+        } catch (_) {
+          if (wrap) wrap.textContent = "Network error running backtest.";
+        } finally {
+          btBtn.disabled = false;
+          btBtn.textContent = "▶ Run Real Backtest";
+        }
+      });
+    }
+
+    const trialBtn = document.getElementById("claimTrialBtn");
+    if (trialBtn) {
+      trialBtn.addEventListener("click", async () => {
+        try {
+          const r = await fetch("/api/pro/claim_trial", { method: "POST" });
+          const d = await r.json();
+          if (r.status === 401) {
+            const authBtn = document.getElementById("authOpenBtn");
+            if (authBtn) authBtn.click();
+            else alert(d.error || "Please sign in first.");
+            return;
+          }
+          alert(d.message || d.error || "Trial updated.");
+          if (d.ok && window.__akamaiRefreshAuth) await window.__akamaiRefreshAuth();
+        } catch (_) {}
+      });
+    }
+
+    loadMacroRadar();
+    setInterval(loadMacroRadar, 60000);
+  })();
   </script>
 </body>
 </html>

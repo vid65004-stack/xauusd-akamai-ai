@@ -426,6 +426,12 @@ def _current_user_state():
         users[sess["email"]] = u
         _save_users(users)
         _sync_vault(sess["email"], u)
+    if u.get("is_trial") and u.get("trial_expires_at") and time.time() > float(u.get("trial_expires_at")):
+        u["approved"] = False
+        u["plan"] = "free"
+        u["is_trial"] = False
+        users[sess["email"]] = u
+        _save_users(users)
     approved = bool(u.get("approved", False))
     plan = (u.get("plan") or ("pro" if approved else "free")).lower() if approved else "free"
     return {

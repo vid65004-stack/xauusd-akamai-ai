@@ -362,6 +362,18 @@ try:
 except Exception as _wse:
     print(f"[Cloud Entry] weekly_summary_pro skipped: {_wse}")
 
+try:
+    from bakong_pay_pro import create_bakong_pay_blueprint
+    app.register_blueprint(create_bakong_pay_blueprint())
+except Exception as _bpe:
+    print(f"[Cloud Entry] bakong_pay_pro skipped: {_bpe}")
+
+try:
+    from pro_suite_pro import create_pro_suite_blueprint
+    app.register_blueprint(create_pro_suite_blueprint())
+except Exception as _pse:
+    print(f"[Cloud Entry] pro_suite_pro skipped: {_pse}")
+
 
 @app.route("/favicon.png")
 @app.route("/favicon.ico")
