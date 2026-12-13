@@ -219,6 +219,9 @@ def _notify_founder_payment_async(email, name, plan, billing, amount, ref, featu
 
 
 def _get_secret():
+    env_secret = os.getenv("AUTH_SECRET", "").strip()
+    if env_secret:
+        return env_secret
     if os.path.exists(_SECRET_FILE):
         try:
             with open(_SECRET_FILE, "r", encoding="utf-8") as f:
@@ -227,7 +230,10 @@ def _get_secret():
                     return s
         except Exception:
             pass
-    s = secrets.token_hex(32)
+    # Deterministic fallback so Render redeploys/restarts keep the same signing key
+    # and never auto-logout active user sessions.
+    seed = f"akamai_auth_v1:{FOUNDER_EMAIL}:{FOUNDER_PASSWORD}:{TELEGRAM_BOT_TOKEN}"
+    s = hashlib.sha256(seed.encode("utf-8")).hexdigest()
     try:
         with open(_SECRET_FILE, "w", encoding="utf-8") as f:
             f.write(s)
