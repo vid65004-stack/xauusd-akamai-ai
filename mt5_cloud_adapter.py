@@ -317,18 +317,34 @@ def _fetch_swissquote_tick(base_sym):
     except Exception:
         pass
 
-    # Fallback for XAUUSD: Gold-API free spot endpoint
-    if base_sym == "XAUUSD":
+    # Fallback for XAUUSD / XAGUSD: Gold-API & GoldPrice.org live spot endpoints
+    if base_sym in ("XAUUSD", "XAGUSD"):
+        sym_code = "XAU" if base_sym == "XAUUSD" else "XAG"
+        spread_half = 0.18 if base_sym == "XAUUSD" else 0.02
         try:
-            req = urllib.request.Request("https://api.gold-api.com/price/XAU", headers={"User-Agent": "Mozilla/5.0"})
+            req = urllib.request.Request(f"https://api.gold-api.com/price/{sym_code}", headers={"User-Agent": "Mozilla/5.0"})
             with urllib.request.urlopen(req, timeout=2.5) as resp:
                 gd = json.loads(resp.read().decode("utf-8"))
             px = float(gd.get("price") or 0)
-            if px > 100:
-                bid, ask = px - 0.15, px + 0.15
+            if px > (500 if base_sym == "XAUUSD" else 5):
+                bid, ask = px - spread_half, px + spread_half
                 with _cache_lock:
                     _sq_cache[base_sym] = (now, bid, ask)
                 return bid, ask
+        except Exception:
+            pass
+        try:
+            req = urllib.request.Request("https://data-asg.goldprice.org/dbXRates/USD", headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=2.5) as resp:
+                gp = json.loads(resp.read().decode("utf-8"))
+            items = gp.get("items") or []
+            if items:
+                px = float(items[0].get("xauPrice" if base_sym == "XAUUSD" else "xagPrice") or 0)
+                if px > (500 if base_sym == "XAUUSD" else 5):
+                    bid, ask = px - spread_half, px + spread_half
+                    with _cache_lock:
+                        _sq_cache[base_sym] = (now, bid, ask)
+                    return bid, ask
         except Exception:
             pass
     return None
@@ -431,7 +447,7 @@ def copy_rates_from_pos(symbol, timeframe, start_pos=0, count=100):
         if sq:
             mid_live = (sq[0] + sq[1]) / 2.0
             offset = mid_live - float(rows[-1]["close"])
-            if 0.01 < abs(offset) < 80.0:
+            if 0.01 < abs(offset) < 150.0:
                 digits = _DIGITS_MAP.get(base, 2)
                 rows = [
                     {
