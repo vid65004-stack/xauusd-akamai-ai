@@ -2501,18 +2501,80 @@
     }
 
   
-    /* === AKAMAI Apple-Style 3D Showcase Hero Stage === */
+    /* === AKAMAI Apple-Style 3D Showcase Hero Stage + Full-Dashboard Glow Theme === */
+    :root {
+      --ak-accent: #fb923c;
+      --ak-accent-2: #fbbf24;
+      --ak-glow-strong: rgba(249, 115, 22, 0.34);
+      --ak-glow-soft: rgba(251, 146, 60, 0.16);
+      --ak-glow-rim: rgba(251, 191, 36, 0.45);
+    }
+    body[data-ak-theme="cyan"] {
+      --ak-accent: #22d3ee;
+      --ak-accent-2: #38bdf8;
+      --ak-glow-strong: rgba(34, 211, 238, 0.34);
+      --ak-glow-soft: rgba(56, 189, 248, 0.16);
+      --ak-glow-rim: rgba(34, 211, 238, 0.5);
+    }
+    body[data-ak-theme="gold"] {
+      --ak-accent: #fbbf24;
+      --ak-accent-2: #fde047;
+      --ak-glow-strong: rgba(251, 191, 36, 0.34);
+      --ak-glow-soft: rgba(250, 204, 21, 0.16);
+      --ak-glow-rim: rgba(251, 191, 36, 0.55);
+    }
+
+    body {
+      background:
+        radial-gradient(ellipse 85% 55% at 85% -10%, var(--ak-glow-soft), transparent 60%),
+        radial-gradient(ellipse 75% 50% at 10% 0%, var(--ak-glow-strong), transparent 55%),
+        radial-gradient(ellipse 90% 60% at 50% 100%, rgba(99, 102, 241, 0.14), transparent 65%),
+        #050814 !important;
+      transition: background 0.6s ease;
+    }
+
+    .card::before, .panel::before {
+      background: linear-gradient(90deg, transparent, var(--ak-accent), var(--ak-accent-2), transparent) !important;
+    }
+    .card:hover, .panel:hover {
+      border-color: var(--ak-glow-rim) !important;
+      box-shadow:
+        0 9px 0 rgba(5, 10, 22, 0.88),
+        0 24px 48px rgba(2, 6, 23, 0.58),
+        0 0 32px var(--ak-glow-soft),
+        inset 0 1px 0 rgba(255, 255, 255, 0.2) !important;
+    }
+    .kpi:hover, .box-item:hover, .amd-card:hover {
+      border-color: var(--ak-glow-rim) !important;
+      box-shadow:
+        0 7px 0 rgba(6, 12, 26, 0.85),
+        0 16px 30px rgba(2, 6, 23, 0.48),
+        0 0 22px var(--ak-glow-soft) !important;
+    }
+    .prod-tab.active, .sym-btn.active {
+      background: linear-gradient(135deg, var(--ak-glow-strong) 0%, var(--ak-glow-soft) 100%) !important;
+      border-color: var(--ak-glow-rim) !important;
+      box-shadow:
+        0 4px 0 rgba(7, 25, 52, 0.95),
+        0 10px 24px var(--ak-glow-soft),
+        0 0 18px var(--ak-glow-soft),
+        inset 0 1px 0 rgba(255, 255, 255, 0.32) !important;
+    }
+    .akamai-tw-bar {
+      border-color: var(--ak-glow-rim) !important;
+    }
+
     @keyframes akamaiHeroOrbSpin {
-      0%, 100% { transform: perspective(1000px) rotateY(-14deg) rotateX(8deg) translateY(0px); }
-      50% { transform: perspective(1000px) rotateY(14deg) rotateX(-6deg) translateY(-8px); }
+      0%, 100% { transform: perspective(900px) rotateY(-15deg) rotateX(8deg) translateY(0px); }
+      50% { transform: perspective(900px) rotateY(15deg) rotateX(-7deg) translateY(-8px); }
     }
     @keyframes akamaiHeroRingSpin {
-      0% { transform: rotateX(70deg) rotateZ(0deg); }
-      100% { transform: rotateX(70deg) rotateZ(360deg); }
+      0% { transform: rotateX(68deg) rotateZ(0deg); }
+      100% { transform: rotateX(68deg) rotateZ(360deg); }
     }
     @keyframes akamaiHeroRingSpin2 {
-      0% { transform: rotateX(62deg) rotateY(28deg) rotateZ(360deg); }
-      100% { transform: rotateX(62deg) rotateY(28deg) rotateZ(0deg); }
+      0% { transform: rotateX(62deg) rotateY(26deg) rotateZ(360deg); }
+      100% { transform: rotateX(62deg) rotateY(26deg) rotateZ(0deg); }
     }
 
     .akamai-hero3d {
@@ -2521,36 +2583,34 @@
       margin: 0 0 18px;
       padding: 26px 24px;
       border-radius: 22px;
-      background: radial-gradient(circle at 68% 48%, var(--ak-hero-glow, rgba(249, 115, 22, 0.24)) 0%, rgba(12, 18, 36, 0.92) 48%, #03050c 100%);
-      border: 1px solid rgba(251, 191, 36, 0.24);
-      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+      background: radial-gradient(circle at 74% 50%, var(--ak-glow-strong) 0%, rgba(12, 18, 36, 0.92) 52%, #03050c 100%);
+      border: 1px solid var(--ak-glow-rim);
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65), 0 0 34px var(--ak-glow-soft), inset 0 1px 0 rgba(255, 255, 255, 0.12);
       display: grid;
       grid-template-columns: 1.15fr 0.85fr;
       align-items: center;
       gap: 20px;
       min-height: 230px;
-      transition: background 0.7s ease;
+      transition: background 0.6s ease, border-color 0.5s ease, box-shadow 0.5s ease;
     }
     .akamai-hero3d-wm {
       position: absolute;
       right: 3%;
       top: 50%;
       transform: translateY(-50%);
-      font-size: clamp(54px, 11vw, 132px);
+      font-size: clamp(54px, 10vw, 126px);
       font-weight: 900;
       letter-spacing: -0.04em;
       line-height: 0.9;
-      background: linear-gradient(180deg, rgba(251, 146, 60, 0.24) 0%, rgba(251, 191, 36, 0.05) 75%, transparent 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      background-clip: text;
+      color: var(--ak-accent);
+      opacity: 0.14;
       pointer-events: none;
       user-select: none;
-      z-index: 0;
+      z-index: 1;
     }
     .akamai-hero3d-left {
       position: relative;
-      z-index: 2;
+      z-index: 3;
     }
     .akamai-hero3d-kicker {
       display: inline-flex;
@@ -2560,7 +2620,7 @@
       font-weight: 800;
       letter-spacing: 0.16em;
       text-transform: uppercase;
-      color: #fb923c;
+      color: var(--ak-accent);
       margin-bottom: 10px;
     }
     .akamai-hero3d-title {
@@ -2572,7 +2632,7 @@
       color: #ffffff;
     }
     .akamai-hero3d-title span {
-      background: linear-gradient(90deg, #fbbf24 0%, #fb923c 50%, #38bdf8 100%);
+      background: linear-gradient(90deg, var(--ak-accent-2) 0%, var(--ak-accent) 55%, #38bdf8 100%);
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
       background-clip: text;
@@ -2613,87 +2673,93 @@
       flex-wrap: wrap;
     }
     .akamai-swatch {
-      padding: 5px 11px;
+      padding: 6px 12px;
       border-radius: 999px;
-      font-size: 11px;
+      font-size: 11.5px;
       font-weight: 700;
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(15, 23, 42, 0.8);
       color: #e2e8f0;
       cursor: pointer;
     }
     .akamai-swatch.active {
-      border-color: #fb923c;
+      border-color: var(--ak-accent) !important;
       color: #ffffff;
-      box-shadow: 0 0 14px rgba(251, 146, 60, 0.35);
+      box-shadow: 0 0 16px var(--ak-glow-strong);
     }
 
     .akamai-hero3d-stage {
       position: relative;
-      z-index: 2;
-      height: 196px;
-      display: grid;
-      place-items: center;
-      perspective: 1000px;
-      transform-style: preserve-3d;
+      z-index: 3;
+      width: 100%;
+      height: 200px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      perspective: 900px;
     }
     .akamai-hero3d-core {
       position: relative;
-      width: 144px;
-      height: 144px;
-      transform-style: preserve-3d;
+      width: 156px;
+      height: 156px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
       animation: akamaiHeroOrbSpin 6.5s ease-in-out infinite;
     }
     .akamai-hero3d-device {
-      position: absolute;
-      inset: 14px;
-      border-radius: 28px;
-      background: linear-gradient(145deg, #141e36 0%, #060a14 100%);
-      border: 2px solid rgba(251, 191, 36, 0.55);
+      position: relative;
+      z-index: 4;
+      width: 126px;
+      height: 126px;
+      border-radius: 30px;
+      background: linear-gradient(145deg, #162240 0%, #070c18 100%);
+      border: 2px solid var(--ak-glow-rim);
       box-shadow:
-        0 0 42px var(--ak-hero-glow, rgba(249, 115, 22, 0.45)),
-        0 14px 32px rgba(0, 0, 0, 0.75),
-        inset 0 1px 2px rgba(255, 255, 255, 0.28);
+        0 8px 0 rgba(5, 10, 22, 0.9),
+        0 0 46px var(--ak-glow-strong),
+        0 18px 36px rgba(0, 0, 0, 0.78),
+        inset 0 1px 2px rgba(255, 255, 255, 0.3);
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 6px;
-      transform: translateZ(26px);
+      gap: 7px;
     }
     .akamai-hero3d-device-tag {
-      font-size: 10px;
+      font-size: 10.5px;
       font-weight: 800;
-      letter-spacing: 0.14em;
-      color: #fbbf24;
+      letter-spacing: 0.15em;
+      color: var(--ak-accent-2);
     }
     .akamai-hero3d-ring {
       position: absolute;
-      inset: -14px;
+      inset: -10px;
       border-radius: 50%;
-      border: 1.5px solid rgba(251, 146, 60, 0.48);
-      box-shadow: 0 0 18px rgba(251, 146, 60, 0.25);
+      border: 2px solid var(--ak-glow-rim);
+      box-shadow: 0 0 22px var(--ak-glow-strong);
       animation: akamaiHeroRingSpin 9s linear infinite;
       pointer-events: none;
+      z-index: 2;
     }
     .akamai-hero3d-ring2 {
       position: absolute;
-      inset: -26px;
+      inset: -24px;
       border-radius: 50%;
-      border: 1px dashed rgba(56, 189, 248, 0.42);
+      border: 1.5px dashed rgba(56, 189, 248, 0.5);
       animation: akamaiHeroRingSpin2 13s linear infinite;
       pointer-events: none;
+      z-index: 2;
     }
     @media (max-width: 780px) {
       .akamai-hero3d {
         grid-template-columns: 1fr;
         padding: 18px 16px;
-        text-align: left;
       }
-      .akamai-hero3d-stage { height: 158px; }
-      .akamai-hero3d-core { width: 124px; height: 124px; }
+      .akamai-hero3d-stage { height: 170px; }
+      .akamai-hero3d-core { width: 140px; height: 140px; }
+      .akamai-hero3d-device { width: 112px; height: 112px; }
     }
-
   </style>
 
   <!-- Additive Animated Background Styles -->
@@ -3642,9 +3708,9 @@
           </div>
         </div>
         <div class="akamai-hero3d-swatches">
-          <button type="button" class="akamai-swatch active" data-glow="rgba(249, 115, 22, 0.28)">🔥 Amber Ultra</button>
-          <button type="button" class="akamai-swatch" data-glow="rgba(34, 211, 238, 0.26)">💎 Cyber Cyan</button>
-          <button type="button" class="akamai-swatch" data-glow="rgba(251, 191, 36, 0.28)">👑 Royal Gold</button>
+          <button type="button" class="akamai-swatch active" data-theme="amber">🔥 Amber Ultra</button>
+          <button type="button" class="akamai-swatch" data-theme="cyan">💎 Cyber Cyan</button>
+          <button type="button" class="akamai-swatch" data-theme="gold">👑 Royal Gold</button>
         </div>
       </div>
       <div class="akamai-hero3d-stage">
@@ -8211,27 +8277,37 @@
   </script>
   <script>
 
-    // === Apple-Style 3D Showcase: Number Roll-Up & Glow Theme Switcher ===
+    // === Apple-Style 3D Showcase: Number Roll-Up & Full-Dashboard Glow Theme Switcher ===
     (function initAkamaiHero3dStage() {
       const stage = document.getElementById("akamaiHero3dStage");
       if (!stage) return;
 
-      // Ambient glow theme switcher
+      function applyGlowTheme(themeKey) {
+        const key = (themeKey === "cyan" || themeKey === "gold") ? themeKey : "amber";
+        document.body.setAttribute("data-ak-theme", key);
+        stage.querySelectorAll(".akamai-swatch").forEach((b) => {
+          b.classList.toggle("active", b.getAttribute("data-theme") === key);
+        });
+        try { localStorage.setItem("akamai_glow_theme", key); } catch (_) {}
+      }
+
+      try {
+        const saved = localStorage.getItem("akamai_glow_theme");
+        if (saved) applyGlowTheme(saved);
+      } catch (_) {}
+
       stage.querySelectorAll(".akamai-swatch").forEach((btn) => {
         btn.addEventListener("click", () => {
-          stage.querySelectorAll(".akamai-swatch").forEach((b) => b.classList.remove("active"));
-          btn.classList.add("active");
-          stage.style.setProperty("--ak-hero-glow", btn.getAttribute("data-glow") || "rgba(249, 115, 22, 0.28)");
+          applyGlowTheme(btn.getAttribute("data-theme") || "amber");
         });
       });
 
-      // Rolling odometer number animation
       function runRollNumbers() {
         stage.querySelectorAll("[data-roll-to]").forEach((el) => {
           const target = parseInt(el.getAttribute("data-roll-to"), 10);
           if (!target) return;
           const suffixHtml = el.innerHTML.replace(/^\d+/, "");
-          const dur = 1400;
+          const dur = 1500;
           const start = performance.now();
           const tick = (now) => {
             const p = Math.min(1, (now - start) / dur);
