@@ -4353,7 +4353,7 @@
     </section>
 
     <!-- PRODUCT 8C: AKAMAI Desk — IQ Exam -->
-    <section class="product-section" data-prod="iq-exam" id="proIqExamSection">
+    <section class="product-section" data-product="iq-exam" id="proIqExamSection">
       <div class="card" style="background:linear-gradient(135deg,rgba(15,23,42,0.94),rgba(7,13,24,0.98));border:1px solid rgba(56,189,248,0.22);padding:20px;border-radius:16px;color:#f8fafc;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
           <div>
@@ -4418,7 +4418,7 @@
     </section>
 
     <!-- PRODUCT 8D: 6-AI Multi-Timeframe Forecast (Daily / Weekly / Monthly for All 12 Charts) -->
-    <section class="product-section" data-prod="mtf-forecast" id="proMtfForecastSection">
+    <section class="product-section" data-product="mtf-forecast" id="proMtfForecastSection">
       <div class="card" style="background:linear-gradient(135deg,rgba(15,23,42,0.94),rgba(7,13,24,0.98));border:1px solid rgba(251,191,36,0.24);padding:20px;border-radius:16px;color:#f8fafc;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
           <div>
@@ -4478,7 +4478,7 @@
     </section>
 
     <!-- PRODUCT 8E: Live Candlestick & Chart Pattern Scanner + Cheat Sheet -->
-    <section class="product-section" data-prod="pattern-scanner" id="proPatternScannerSection">
+    <section class="product-section" data-product="pattern-scanner" id="proPatternScannerSection">
       <div class="card" style="background:linear-gradient(135deg,rgba(15,23,42,0.94),rgba(7,13,24,0.98));border:1px solid rgba(56,189,248,0.28);padding:20px;border-radius:16px;color:#f8fafc;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
           <div>
@@ -4591,9 +4591,15 @@
         tabs.forEach((t) => t.classList.remove("active"));
         tab.classList.add("active");
         const target = tab.dataset.target;
+        let firstMatch = null;
         sections.forEach((sec) => {
-          sec.style.display = (target === "all" || sec.dataset.product === target) ? "" : "none";
+          const show = (target === "all" || sec.dataset.product === target);
+          sec.style.display = show ? "" : "none";
+          if (show && target !== "all" && !firstMatch) firstMatch = sec;
         });
+        if (firstMatch) {
+          setTimeout(() => firstMatch.scrollIntoView({ behavior: "smooth", block: "start" }), 40);
+        }
       });
     });
 
