@@ -5569,7 +5569,7 @@
       });
     });
 
-    // --- Analyze Charts Pro Panel (Zoqira-style Signal Output) ---
+    // --- Analyze Charts Pro Panel (LTF + HTF Dual Upload, 4-Step Pipeline & Checklist) ---
     const acWrap = document.createElement("div");
     acWrap.id = "analyzeChartsWrap";
     acWrap.style.cssText = "margin-top:12px;display:flex;flex-direction:column;gap:10px;";
@@ -5584,18 +5584,62 @@
           <option value="deep">🧠 Ultra Deep</option>
         </select>
 
-        <label style="display:inline-flex;align-items:center;gap:6px;padding:0 14px;border-radius:12px;background:#111b2e;border:1px solid rgba(148,163,184,0.28);color:#cbd5e1;font-size:0.8rem;font-weight:700;cursor:pointer;">
-          📸 Chart Image
-          <input id="acFileInput" type="file" accept="image/*" style="display:none;">
+        <label title="Upload LTF Chart Screenshot (JPG, PNG, WEBP, HEIC or Camera)" style="display:inline-flex;align-items:center;gap:6px;padding:0 12px;border-radius:12px;background:#111b2e;border:1px solid rgba(250,204,21,0.45);color:#fde047;font-size:0.78rem;font-weight:800;cursor:pointer;">
+          📸 LTF Chart <span style="font-size:0.68rem;opacity:0.8;">(Req)</span>
+          <input id="acFileInput" type="file" accept="image/*,.heic,.heif,.webp" style="display:none;">
         </label>
+
+        <label title="Optional HTF Chart Screenshot (if omitted, AKAMAI AI uses live H1 data)" style="display:inline-flex;align-items:center;gap:6px;padding:0 12px;border-radius:12px;background:#111b2e;border:1px solid rgba(148,163,184,0.28);color:#cbd5e1;font-size:0.78rem;font-weight:700;cursor:pointer;">
+          📈 HTF Chart <span style="font-size:0.68rem;opacity:0.75;">(Opt)</span>
+          <input id="acHtfInput" type="file" accept="image/*,.heic,.heif,.webp" style="display:none;">
+        </label>
+
+        <button id="acGuideToggleBtn" type="button" style="padding:0 12px;border-radius:12px;background:#111b2e;border:1px solid rgba(56,189,248,0.35);color:#38bdf8;font-size:0.76rem;font-weight:800;cursor:pointer;">
+          📋 Checklist &amp; ជំហាន
+        </button>
       </div>
-      <div id="acUploadPreview" style="display:none;align-items:center;gap:10px;padding:8px 12px;border-radius:10px;background:#0b1322;border:1px solid rgba(250,204,21,0.3);font-size:0.78rem;color:#fde68a;">
+
+      <div id="acUploadPreview" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;background:#0b1322;border:1px solid rgba(250,204,21,0.3);font-size:0.78rem;color:#fde68a;">
         <span id="acUploadName">Screenshot attached</span>
-        <button id="acClearImgBtn" type="button" style="margin-left:auto;background:transparent;border:0;color:#fca5a5;cursor:pointer;font-weight:700;">✕</button>
+        <span id="acHtfName" style="color:#7dd3fc;"></span>
+        <button id="acClearImgBtn" type="button" style="margin-left:auto;background:transparent;border:0;color:#fca5a5;cursor:pointer;font-weight:700;">✕ Clear</button>
       </div>
+
+      <div id="acPipelineBar" style="display:none;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:9px 12px;border-radius:10px;background:rgba(15,23,42,0.92);border:1px solid rgba(56,189,248,0.25);font-size:0.75rem;font-weight:800;">
+        <span class="ac-step" data-step="check" style="color:#64748b;">1. Check</span>
+        <span style="color:#475569;">→</span>
+        <span class="ac-step" data-step="engine_a" style="color:#64748b;">2. Engine A</span>
+        <span style="color:#475569;">→</span>
+        <span class="ac-step" data-step="engine_b" style="color:#64748b;">3. Engine B</span>
+        <span style="color:#475569;">→</span>
+        <span class="ac-step" data-step="verdict" style="color:#64748b;">4. Verdict</span>
+        <span id="acFinalCheckBadge" style="margin-left:auto;padding:2px 8px;border-radius:999px;background:rgba(74,222,128,0.12);color:#4ade80;display:none;">✓ Final check</span>
+      </div>
+
+      <div id="acGuideBox" style="display:none;padding:14px 16px;border-radius:12px;background:rgba(11,19,34,0.95);border:1px solid rgba(56,189,248,0.28);font-size:0.78rem;color:#cbd5e1;line-height:1.55;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+          <strong style="color:#38bdf8;font-size:0.84rem;">📊 CHART ANALYZER / SCREENSHOT CHECKLIST</strong>
+          <span style="color:#fbbf24;font-weight:700;font-size:0.74rem;">LTF required · HTF optional (auto H1 live)</span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:6px;margin-bottom:10px;">
+          <div style="padding:6px 10px;border-radius:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(74,222,128,0.25);color:#86efac;">✓ Symbol visible</div>
+          <div style="padding:6px 10px;border-radius:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(74,222,128,0.25);color:#86efac;">✓ Timeframe visible</div>
+          <div style="padding:6px 10px;border-radius:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(74,222,128,0.25);color:#86efac;">✓ Price scale visible</div>
+          <div style="padding:6px 10px;border-radius:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(74,222,128,0.25);color:#86efac;">✓ Latest candle visible</div>
+        </div>
+        <ol id="acGuideSteps" style="margin:0;padding-left:18px;color:#e2e8f0;display:flex;flex-direction:column;gap:4px;">
+          <li>ថត screenshot ក្នុង MT4, MT5 ឬ TradingView ឱ្យឃើញឈ្មោះ Symbol, Timeframe, តម្លៃ និង Candle ចុងក្រោយច្បាស់ ។</li>
+          <li>បើក Chart Analyzer ហើយជ្រើស Symbol និង Timeframe ដដែល (ឬបិទភ្ជាប់ Ctrl+V ផ្ទាល់) ។</li>
+          <li>Upload <strong>LTF Chart</strong> (ចាំបាច់បើប្រើរូប) ។ <strong>HTF Chart</strong> ជាជម្រើស — បើគ្មាន AKAMAI AI ប្រើទិន្នន័យ H1 ផ្ទាល់ ។</li>
+          <li>ចុច <strong>"Analyze Charts"</strong> រង់ចាំ 10–30 វិនាទី តាមដានជំហាន <em>Check → Engine A → Engine B → Verdict</em> ។</li>
+          <li>ពិនិត្យបន្ទាត់ <strong>"✓ Checked: MT5 screenshot · Symbol · TF"</strong> លើ Card ដើម្បីបញ្ជាក់ថា AKAMAI AI អាន Chart ត្រឹមត្រូវ ។</li>
+        </ol>
+        <div style="margin-top:8px;font-size:0.73rem;color:#94a3b8;">ទទួលរូបភាព JPG, PNG, WEBP ឬ HEIC (លើទូរស័ព្ទអាចថតរូបផ្ទាល់បាន) ។ AKAMAI AI មិនរក្សាទុក screenshot របស់អ្នកទេ ។</div>
+      </div>
+
       <div style="padding:10px 14px;border-radius:10px;background:rgba(15,23,42,0.85);border:1px solid rgba(148,163,184,0.18);font-size:0.78rem;color:#cbd5e1;">
         <div style="color:#facc15;font-weight:800;letter-spacing:0.04em;">ⓘ LTF · THE ENTRY CHART · START HERE</div>
-        <div style="color:#94a3b8;margin-top:2px;">Reads structure on the active chart and prices Entry, Stop Loss and Targets against live spot.</div>
+        <div style="color:#94a3b8;margin-top:2px;">Reads structure on the active chart and prices Entry, Stop Loss and Targets against live spot (supports JPG, PNG, WEBP, HEIC &amp; HTF H1 auto-sync).</div>
       </div>
       <div id="acResultCard" style="display:none;padding:16px;border-radius:14px;background:linear-gradient(180deg,#0f172a,#090f1d);border:1px solid rgba(148,163,184,0.22);box-shadow:0 12px 32px rgba(0,0,0,0.4);"></div>
     `;
@@ -5604,40 +5648,96 @@
     let attachedChartLabel = "";
     let attachedChartB64 = "";
     let attachedChartMime = "image/png";
+    let attachedHtfLabel = "";
+    let attachedHtfB64 = "";
     const fileInput = document.getElementById("acFileInput");
+    const htfInput = document.getElementById("acHtfInput");
     const upPrev = document.getElementById("acUploadPreview");
     const upName = document.getElementById("acUploadName");
-    function loadChartImgFile(f) {
+    const htfName = document.getElementById("acHtfName");
+
+    function updateUploadBanner() {
+      if (!attachedChartLabel && !attachedHtfLabel) {
+        upPrev.style.display = "none";
+        return;
+      }
+      upName.textContent = attachedChartLabel ? ("📸 LTF Ready: " + attachedChartLabel) : "LTF: Live Chart";
+      htfName.textContent = attachedHtfLabel ? ("• 📈 HTF Ready: " + attachedHtfLabel) : "• HTF: Auto H1 Live";
+      upPrev.style.display = "flex";
+    }
+
+    function loadChartImgFile(f, isHtf = false) {
       if (!f) return;
-      attachedChartLabel = f.name || "pasted_chart.png";
-      attachedChartMime = f.type || "image/png";
       const reader = new FileReader();
       reader.onload = () => {
-        attachedChartB64 = String(reader.result || "");
-        upName.textContent = "🤖 Gemini 2.5 Flash Vision Ready: " + attachedChartLabel;
-        upPrev.style.display = "flex";
+        if (isHtf) {
+          attachedHtfLabel = f.name || "htf_chart.png";
+          attachedHtfB64 = String(reader.result || "");
+        } else {
+          attachedChartLabel = f.name || "pasted_chart.png";
+          attachedChartMime = f.type || "image/png";
+          attachedChartB64 = String(reader.result || "");
+        }
+        updateUploadBanner();
       };
       reader.readAsDataURL(f);
     }
+
     fileInput.addEventListener("change", () => {
       const f = fileInput.files && fileInput.files[0];
-      loadChartImgFile(f);
+      loadChartImgFile(f, false);
     });
+    if (htfInput) {
+      htfInput.addEventListener("change", () => {
+        const f = htfInput.files && htfInput.files[0];
+        loadChartImgFile(f, true);
+      });
+    }
     document.addEventListener("paste", (ev) => {
       const items = (ev.clipboardData && ev.clipboardData.items) || [];
       for (const it of items) {
         if (it.type && it.type.startsWith("image/")) {
-          loadChartImgFile(it.getAsFile());
+          loadChartImgFile(it.getAsFile(), false);
           break;
         }
       }
     });
     document.getElementById("acClearImgBtn").addEventListener("click", () => {
       fileInput.value = "";
+      if (htfInput) htfInput.value = "";
       attachedChartLabel = "";
       attachedChartB64 = "";
-      upPrev.style.display = "none";
+      attachedHtfLabel = "";
+      attachedHtfB64 = "";
+      updateUploadBanner();
     });
+    const acGuideBtn = document.getElementById("acGuideToggleBtn");
+    const acGuideBox = document.getElementById("acGuideBox");
+    if (acGuideBtn && acGuideBox) {
+      acGuideBtn.addEventListener("click", () => {
+        acGuideBox.style.display = acGuideBox.style.display === "none" ? "block" : "none";
+      });
+    }
+
+    function setAcPipelineStep(activeStep, isDone = false) {
+      const bar = document.getElementById("acPipelineBar");
+      const fin = document.getElementById("acFinalCheckBadge");
+      if (!bar) return;
+      bar.style.display = "flex";
+      const order = ["check", "engine_a", "engine_b", "verdict"];
+      const actIdx = order.indexOf(activeStep);
+      bar.querySelectorAll(".ac-step").forEach((el) => {
+        const idx = order.indexOf(el.getAttribute("data-step"));
+        if (isDone || idx < actIdx) {
+          el.style.color = "#4ade80";
+        } else if (idx === actIdx) {
+          el.style.color = "#facc15";
+        } else {
+          el.style.color = "#64748b";
+        }
+      });
+      if (fin) fin.style.display = isDone ? "inline-block" : "none";
+    }
 
     function mapTfLabel(tvTf) {
       if (tvTf === "1") return "M1";
@@ -5652,7 +5752,7 @@
     async function runAnalyzeCharts() {
       const btn = document.getElementById("acAnalyzeBtn");
       const card = document.getElementById("acResultCard");
-      const tfCode = "M15";
+      const tfCode = mapTfLabel(typeof curTf !== "undefined" ? curTf : "15");
       const symCode = (curSym.label || "XAUUSD").split(" ")[0].toUpperCase();
       const speedEl = document.getElementById("acSpeedMode");
       const isFastMode = !speedEl || speedEl.value !== "deep";
@@ -5660,7 +5760,10 @@
       btn.disabled = true;
       btn.textContent = isFastMode ? "⚡ Fast Deep Analyzing (6-AI)..." : "🧠 Ultra Deep Analyzing (6-AI)...";
       card.style.display = "block";
-      card.innerHTML = `<div style="color:#94a3b8;font-size:0.84rem;">⏳ Running 10-Pt Quant Indicators + 6-AI ${isFastMode ? "Fast Deep" : "Ultra Deep"} for ${symCode}...</div>`;
+      setAcPipelineStep("check", false);
+      const _pTimer1 = setTimeout(() => setAcPipelineStep("engine_a", false), 700);
+      const _pTimer2 = setTimeout(() => setAcPipelineStep("engine_b", false), 1600);
+      card.innerHTML = `<div style="color:#94a3b8;font-size:0.84rem;">⏳ Check → Engine A → Engine B → Verdict (${symCode} · ${tfCode})...</div>`;
       try {
         const r = await fetch("/api/analyze_charts_pro", {
           method: "POST",
@@ -5672,11 +5775,16 @@
             chart_label: attachedChartLabel,
             image_base64: attachedChartB64,
             image_mime: attachedChartMime,
+            htf_label: attachedHtfLabel,
+            htf_image_base64: attachedHtfB64,
             ai_model: "consensus-6",
             use_ai: true,
             fast_mode: isFastMode
           })
         });
+        clearTimeout(_pTimer1);
+        clearTimeout(_pTimer2);
+        setAcPipelineStep("verdict", true);
         const d = await r.json();
         if (!d || !d.ok) {
           card.innerHTML = `<div style="color:#fca5a5;font-size:0.84rem;">⚠️ ${(d && d.error) || "MT5 feed unavailable."}</div>`;
