@@ -501,6 +501,18 @@ try:
 except Exception as _psce:
     print(f"[Cloud Entry] pattern_scanner_pro skipped: {_psce}")
 
+try:
+    from cloud_crypto_trader_pro import create_cloud_crypto_trader_blueprint
+    app.register_blueprint(create_cloud_crypto_trader_blueprint(app))
+except Exception as _ccte:
+    print(f"[Cloud Entry] cloud_crypto_trader_pro skipped: {_ccte}")
+
+try:
+    from order_flow_pro import create_order_flow_blueprint
+    app.register_blueprint(create_order_flow_blueprint(app))
+except Exception as _ofe:
+    print(f"[Cloud Entry] order_flow_pro skipped: {_ofe}")
+
 
 @app.route("/favicon.png")
 @app.route("/favicon.ico")
