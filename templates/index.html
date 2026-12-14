@@ -7445,7 +7445,7 @@
 
       const dayBody = document.getElementById("djDailySummaryBody");
       if (dayBody) {
-        const days = d.daily_summaries || [];
+        const days = (d.daily_summaries || []).filter(ds => String(ds.date || "") >= "2026-12-14");
         dayBody.innerHTML = days.map((ds) => {
           const activeBg = ds.date === chosenDate ? "background:rgba(56,189,248,0.10);" : "";
           return `
@@ -7503,7 +7503,8 @@
 
         chosenDate = d.selected_date;
         csvBtn.href = `/api/daily_journal/csv?date=${encodeURIComponent(chosenDate)}`;
-        const dates = d.dates || [chosenDate];
+        const rawDates = (d.dates || [chosenDate]).filter(dt => String(dt) >= "2026-12-14");
+        const dates = rawDates.length ? rawDates : [chosenDate];
         sel.innerHTML = dates.map((dt) => `<option value="${dt}" ${dt === chosenDate ? "selected" : ""}>${dt}</option>`).join("");
         lastJournalData = d;
         renderJournalView();
