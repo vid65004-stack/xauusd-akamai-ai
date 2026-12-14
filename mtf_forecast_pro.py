@@ -143,6 +143,8 @@ def _compute_symbol_mtf(sym):
 
     c1 = [float(x["close"]) for x in src_h1]
     c4 = [float(x["close"]) for x in src_h4]
+    hi1 = [float(x["high"]) for x in src_h1]
+    lo1 = [float(x["low"]) for x in src_h1]
     hi4 = [float(x["high"]) for x in src_h4]
     lo4 = [float(x["low"]) for x in src_h4]
 
@@ -494,6 +496,7 @@ def _refresh_all_12_with_ai():
     payload = {
         "ok": True,
         "auto_pre_analyzed": True,
+        "world_macro": _get_world_macro_context(),
         "items": items,
         "updated_kh": datetime.datetime.now(TZ_KH).strftime("%Y-%m-%d %H:%M ICT"),
     }
