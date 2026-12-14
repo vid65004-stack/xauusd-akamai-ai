@@ -70,6 +70,65 @@ def _dec(sym):
     return 2
 
 
+
+_macro_cache = {"ts": 0.0, "data": None}
+
+
+def _get_world_macro_context():
+    now = time.time()
+    with _cache_lock:
+        if _macro_cache["data"] and (now - _macro_cache["ts"]) < 300.0:
+            return _macro_cache["data"]
+
+    dxy_px, dxy_chg = None, 0.0
+    us10y_px, us10y_chg = None, 0.0
+    spx_px, spx_chg = None, 0.0
+    try:
+        import urllib.request
+        for sym_yf, key in [("DX-Y.NYB", "dxy"), ("^TNX", "us10y"), ("^GSPC", "spx")]:
+            try:
+                url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym_yf}?interval=1d&range=5d"
+                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=3.5) as r:
+                    jd = json.loads(r.read().decode("utf-8", errors="ignore"))
+                meta = (jd.get("chart", {}).get("result") or [{}])[0].get("meta", {})
+                px = meta.get("regularMarketPrice")
+                prev = meta.get("chartPreviousClose") or meta.get("previousClose")
+                if px and prev:
+                    chg = round(((float(px) - float(prev)) / float(prev)) * 100.0, 2)
+                    if key == "dxy":
+                        dxy_px, dxy_chg = round(float(px), 2), chg
+                    elif key == "us10y":
+                        us10y_px, us10y_chg = round(float(px), 2), chg
+                    elif key == "spx":
+                        spx_px, spx_chg = round(float(px), 1), chg
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+    usd_bias = "NEUTRAL"
+    if dxy_chg >= 0.20:
+        usd_bias = "USD_STRONG"
+    elif dxy_chg <= -0.20:
+        usd_bias = "USD_WEAK"
+
+    summary_en = f"DXY {dxy_px or '—'} ({dxy_chg:+.2f}%) • US10Y {us10y_px or '—'}% ({us10y_chg:+.2f}%) • S&P500 {spx_px or '—'} ({spx_chg:+.2f}%)"
+    summary_km = f"ប្រាក់ដុល្លារ DXY {dxy_px or '—'} ({dxy_chg:+.2f}%) • US10Y {us10y_px or '—'}% ({us10y_chg:+.2f}%) • S&P500 {spx_px or '—'} ({spx_chg:+.2f}%)"
+    res = {
+        "dxy": dxy_px, "dxy_chg": dxy_chg,
+        "us10y": us10y_px, "us10y_chg": us10y_chg,
+        "spx": spx_px, "spx_chg": spx_chg,
+        "usd_bias": usd_bias,
+        "summary_en": summary_en,
+        "summary_km": summary_km,
+    }
+    with _cache_lock:
+        _macro_cache["ts"] = now
+        _macro_cache["data"] = res
+    return res
+
+
 def _compute_symbol_mtf(sym):
     h1 = mt5c.copy_rates_from_pos(sym, mt5c.TIMEFRAME_H1, 0, 96) or []
     h4 = mt5c.copy_rates_from_pos(sym, mt5c.TIMEFRAME_H4, 0, 240) or []
@@ -121,6 +180,31 @@ def _compute_symbol_mtf(sym):
     sup_w = round(min(lo4[-42:]) if len(lo4) >= 42 else m_lo, d)
     res_w = round(max(hi4[-42:]) if len(hi4) >= 42 else m_hi, d)
 
+    # Compute realistic Target Prices for 1D, 1W, 1M based on recent volatility & S/R
+    d_hi24 = max(hi1[-24:]) if hi1 else spot
+    d_lo24 = min(lo1[-24:]) if lo1 else spot
+    d_span = max(d_hi24 - d_lo24, spot * 0.004)
+    if daily_bias == "BULLISH":
+        target_1d = round(spot + d_span * 0.85, d)
+    elif daily_bias == "BEARISH":
+        target_1d = round(spot - d_span * 0.85, d)
+    else:
+        target_1d = round((sup_w + res_w) / 2.0, d)
+
+    if weekly_bias == "BULLISH":
+        target_1w = round(max(res_w, spot + d_span * 1.9), d)
+    elif weekly_bias == "BEARISH":
+        target_1w = round(min(sup_w, spot - d_span * 1.9), d)
+    else:
+        target_1w = round((sup_w + res_w) / 2.0, d)
+
+    if monthly_bias == "BULLISH":
+        target_1m = round(max(m_hi, spot + d_span * 3.2), d)
+    elif monthly_bias == "BEARISH":
+        target_1m = round(min(m_lo, spot - d_span * 3.2), d)
+    else:
+        target_1m = round((m_lo + m_hi) / 2.0, d)
+
     # Build clear human-readable EN + KM reasons for Daily / Weekly / Monthly
     d_ema_rel = "above" if spot > e1_20 else "below"
     w_ema_rel = "above" if spot > e4_20 else "below"
@@ -171,6 +255,9 @@ def _compute_symbol_mtf(sym):
         "month_low": round(m_lo, d),
         "month_high": round(m_hi, d),
         "range_pos": round(pos_30d, 1),
+        "target_1d": target_1d,
+        "target_1w": target_1w,
+        "target_1m": target_1m,
         "daily_reason": daily_reason,
         "weekly_reason": weekly_reason,
         "monthly_reason": monthly_reason,
@@ -424,7 +511,8 @@ def _bg_scheduler_loop():
         try:
             now_kh = datetime.datetime.now(TZ_KH)
             # Trigger on startup, on market open hours (05:00/06:00/14:00/19:30 ICT), or every 15m
-            slot = f"{now_kh.strftime('%Y-%m-%d %H')}:{now_kh.minute // 15}"
+            is_open_edge = (now_kh.hour in (5, 6, 14, 19) and now_kh.minute in (0, 1, 45, 55))
+            slot = f"{now_kh.strftime('%Y-%m-%d %H')}:{'open' if is_open_edge else (now_kh.minute // 15)}"
             if slot != last_run_slot:
                 _refresh_all_12_with_ai()
                 last_run_slot = slot
@@ -480,6 +568,7 @@ def create_mtf_forecast_blueprint():
         payload = {
             "ok": True,
             "auto_pre_analyzed": True,
+            "world_macro": _get_world_macro_context(),
             "items": items,
             "updated_kh": datetime.datetime.now(TZ_KH).strftime("%Y-%m-%d %H:%M ICT"),
         }

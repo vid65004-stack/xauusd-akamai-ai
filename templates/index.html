@@ -4454,6 +4454,7 @@
           </div>
         </div>
 
+        <div id="mtfMacroStrip" style="display:none;padding:9px 12px;margin-bottom:10px;border-radius:10px;background:rgba(15,23,42,0.78);border:1px solid rgba(56,189,248,0.24);font-size:0.78rem;color:#cbd5e1;"></div>
         <div class="mtf-i18n" style="font-size:0.9rem;font-weight:800;color:#ffffff;margin-bottom:8px;">All 12 Charts — Daily / Weekly / Monthly Matrix (Click any row for 6-AI Forecast)</div>
         <div style="overflow-x:auto;border:1px solid rgba(255,255,255,0.08);border-radius:12px;background:rgba(15,23,42,0.55);">
           <table style="width:100%;border-collapse:collapse;font-size:0.8rem;text-align:left;">
@@ -4466,6 +4467,7 @@
                 <th style="padding:10px 8px;">This Month (1M)</th>
                 <th style="padding:10px 10px;">24h / 7d / 30d</th>
                 <th style="padding:10px 10px;">Weekly S / R</th>
+                <th style="padding:10px 10px;">Target (1D / 1W)</th>
                 <th style="padding:10px 12px;">Why (Reason)</th>
               </tr>
             </thead>
@@ -7115,6 +7117,7 @@
       ["This Month (1M)", "ខែនេះ (1M)"],
       ["24h / 7d / 30d", "24ម៉ោង / 7ថ្ងៃ / 30ថ្ងៃ"],
       ["Weekly S / R", "តំបន់ S / R សប្ដាហ៍"],
+      ["Target (1D / 1W)", "គោលដៅ (1D / 1W)"],
       ["Why (Reason)", "មូលហេតុ & កត្តា"],
       // Added K-SNR, Weekly Summary, Lot Calc, Snap & Certificates
       ["Instant Entry", "Entry ភ្លាមៗ"],
@@ -7285,6 +7288,8 @@
           proofTxt.innerHTML = `<strong>${countStr}</strong> ${noun} signed up to AKAMAI AI SIGNAL`;
         }
       }
+      if (typeof window.__mtfRerender === "function") window.__mtfRerender();
+      if (typeof window.__patRerender === "function") window.__patRerender();
     }
 
     btn.addEventListener("click", () => {
@@ -9395,6 +9400,12 @@
       const tbody = document.getElementById("mtfMatrixBody");
       if (!d || !Array.isArray(d.items) || !tbody) return;
       const km = isKmLang();
+      const macroEl = document.getElementById("mtfMacroStrip");
+      if (macroEl && d.world_macro) {
+        macroEl.style.display = "block";
+        const mTxt = km ? (d.world_macro.summary_km || d.world_macro.summary_en) : d.world_macro.summary_en;
+        macroEl.innerHTML = `<strong style="color:#38bdf8;">🌍 ${km ? "ទិន្នន័យម៉ាក្រូពិភពលោក:" : "Global Macro:"}</strong> ${mTxt} <span style="color:#94a3b8;margin-left:8px;">• ${km ? "វិភាគទុកមុន:" : "Pre-analyzed:"} ${d.updated_kh || ""}</span>`;
+      }
       tbody.innerHTML = d.items.map(it => {
         const reasonTxt = km ? (it.matrix_reason_km || it.matrix_reason || "") : (it.matrix_reason || "");
         return `
@@ -9410,6 +9421,7 @@
             <span style="color:${it.chg_30d>=0?'#4ade80':'#f87171'}">${it.chg_30d>=0?'+':''}${it.chg_30d}%</span>
           </td>
           <td style="padding:10px 10px;font-family:monospace;font-size:0.74rem;color:#94a3b8;">${it.support} – ${it.resistance}</td>
+          <td style="padding:10px 10px;font-family:monospace;font-size:0.74rem;color:#fde047;font-weight:800;">${it.target_1d ?? "—"} / ${it.target_1w ?? "—"}</td>
           <td style="padding:10px 12px;font-size:0.74rem;color:#cbd5e1;min-width:210px;line-height:1.38;">${reasonTxt}</td>
         </tr>`;
       }).join("");
@@ -9430,7 +9442,7 @@
       const km = isKmLang();
       const m = d.metrics || {};
       const c = d.consensus || {};
-      const tfCard = (titleEn, titleKm, subEn, subKm, obj, chg, fbEn, fbKm) => {
+      const tfCard = (titleEn, titleKm, subEn, subKm, obj, chg, fbEn, fbKm, tgtVal) => {
         const whyTxt = km
           ? (obj?.reason_km || fbKm || obj?.reason || fbEn || "ការវិភាគរួមនៃ EMA និង RSI ច្រើន Timeframe ។")
           : (obj?.reason || fbEn || "Multi-timeframe EMA & RSI confluence.");
@@ -9439,7 +9451,7 @@
           <div style="font-size:0.75rem;color:#94a3b8;font-weight:700;">${km ? titleKm : titleEn} • ${km ? subKm : subEn}</div>
           <div style="margin:8px 0;">${biasPill(obj?.verdict)}</div>
           <div style="font-size:0.76rem;color:#cbd5e1;">${km ? "សំឡេង AI ទាំង 6:" : "6-AI Votes:"} <strong style="color:#4ade80;">${obj?.bull||0} ${km ? "ឡើង" : "UP"}</strong> • <strong style="color:#f87171;">${obj?.bear||0} ${km ? "ចុះ" : "DOWN"}</strong> • <strong>${obj?.neutral||0} ${km ? "រេ" : "RANGE"}</strong></div>
-          <div style="font-size:0.74rem;color:#94a3b8;margin-top:4px;">${km ? "បម្រែបម្រួល:" : "Change:"} <strong style="color:${chg>=0?'#4ade80':'#f87171'}">${chg>=0?'+':''}${chg}%</strong></div>
+          <div style="font-size:0.74rem;color:#94a3b8;margin-top:4px;">${km ? "បម្រែបម្រួល:" : "Change:"} <strong style="color:${chg>=0?'#4ade80':'#f87171'}">${chg>=0?'+':''}${chg}%</strong> • 🎯 <strong style="color:#fde047;">${tgtVal ?? "—"}</strong></div>
           <div style="font-size:0.74rem;color:#e2e8f0;margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);line-height:1.4;"><strong style="color:#fbbf24;">${km ? "មូលហេតុ:" : "Why:"}</strong> ${whyTxt}</div>
         </div>`;
       };
@@ -9474,15 +9486,20 @@
             <div style="font-size:0.72rem;color:#94a3b8;">${km ? "ធ្វើបច្ចុប្បន្នភាព:" : "Updated:"} ${d.updated_kh || ""}</div>
           </div>
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:12px;">
-            ${tfCard("TODAY (DAILY)", "ថ្ងៃនេះ (1D)", "Daily", "វិភាគប្រចាំថ្ងៃ", c.daily, m.chg_1d, m.daily_reason, m.daily_reason_km)}
-            ${tfCard("THIS WEEK (WEEKLY)", "អាទិត្យនេះ (1W)", "Weekly", "វិភាគប្រចាំសប្ដាហ៍", c.weekly, m.chg_7d, m.weekly_reason, m.weekly_reason_km)}
-            ${tfCard("THIS MONTH (MONTHLY)", "ខែនេះ (1M)", "Monthly", "វិភាគប្រចាំខែ", c.monthly, m.chg_30d, m.monthly_reason, m.monthly_reason_km)}
+            ${tfCard("TODAY (DAILY)", "ថ្ងៃនេះ (1D)", "Daily", "វិភាគប្រចាំថ្ងៃ", c.daily, m.chg_1d, m.daily_reason, m.daily_reason_km, m.target_1d)}
+            ${tfCard("THIS WEEK (WEEKLY)", "អាទិត្យនេះ (1W)", "Weekly", "វិភាគប្រចាំសប្ដាហ៍", c.weekly, m.chg_7d, m.weekly_reason, m.weekly_reason_km, m.target_1w)}
+            ${tfCard("THIS MONTH (MONTHLY)", "ខែនេះ (1M)", "Monthly", "វិភាគប្រចាំខែ", c.monthly, m.chg_30d, m.monthly_reason, m.monthly_reason_km, m.target_1m)}
           </div>
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;">
             ${modsHtml}
           </div>
         </div>`;
     }
+
+    window.__mtfRerender = () => {
+      renderMtfMatrix();
+      renderMtfAi();
+    };
 
     window.__mtfRerender = () => {
       renderMtfMatrix();
