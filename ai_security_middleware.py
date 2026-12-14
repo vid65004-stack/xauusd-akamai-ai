@@ -37,8 +37,8 @@ AUTH_PATH_PREFIXES = (
 )
 
 # Rate Limits: (max_requests, window_seconds)
-AI_LIMIT_MIN = (int(os.getenv("AI_RATE_PER_MIN", "12") or 12), 60)
-AI_LIMIT_HOUR = (int(os.getenv("AI_RATE_PER_HOUR", "80") or 80), 3600)
+AI_LIMIT_MIN = (int(os.getenv("AI_RATE_PER_MIN", "30") or 30), 60)
+AI_LIMIT_HOUR = (int(os.getenv("AI_RATE_PER_HOUR", "600") or 600), 3600)
 AUTH_LIMIT_MIN = (int(os.getenv("AUTH_RATE_PER_MIN", "10") or 10), 60)
 API_LIMIT_MIN = (int(os.getenv("API_RATE_PER_MIN", "120") or 120), 60)
 

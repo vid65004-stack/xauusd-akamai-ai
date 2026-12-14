@@ -27,7 +27,7 @@ except ImportError:
 # ===================== CONFIGURATION =====================
 CLOUD_URL = os.getenv("AKAMAI_CLOUD_URL", "https://xauusd-akamai-ai.onrender.com").rstrip("/")
 TICK_CHECK_SEC = 2              # Check real MT5 price every 2 seconds
-CHART_REFRESH_SEC = 45          # Refresh Chart Analysis every 45 seconds
+CHART_REFRESH_SEC = 120         # Refresh Chart Analysis every 2 minutes (saves AI quota)
 
 # Optional: leave blank to use whichever account is already logged into MT5 Desktop
 MT5_LOGIN = int(os.getenv("MT5_LOGIN", "0") or 0)
@@ -36,17 +36,17 @@ MT5_SERVER = os.getenv("MT5_SERVER", "")        # e.g. "CXMDirect-Live"
 MT5_PATH = os.getenv("MT5_PATH", "")
 
 # Safety & Risk Settings
-DRY_RUN = True                  # True = Test mode (no real money); set False when ready for Live!
-LOT_SIZE = 0.01                 # Safe minimum lot
-MAX_OPEN_TRADES = 1             # Max simultaneous open trades
+DRY_RUN = False                 # Live mode enabled; set True to test without real orders
+LOT_SIZE = 0.02                 # Configured lot size for XAUUSD & BTC
+MAX_OPEN_TRADES = 2             # Max 2 simultaneous open trades (1 XAUUSD + 1 BTC)
 ALLOWED_SYMBOLS = ["XAUUSD", "BTC"]  # ONLY Gold & BTC
 LIMIT_EXPIRY_SEC = 3600         # Cancel pending limit watch after 60 minutes if not touched
 MAGIC_NUMBER = 20261214
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "auto_trade_executed.json")
 
 SYMBOL_ALIASES = {
-    "XAUUSD": ["XAUUSD", "XAUUSDm", "XAUUSDc", "XAUUSD.a", "XAUUSD.pro", "XAUUSD.i", "GOLD", "GOLDm"],
-    "BTC":    ["BTCUSD", "BTCUSDm", "BTCUSDc", "BTCUSD.a", "BTCUSDT", "BTCUSD.pro"],
+    "XAUUSD": ["XAUUSD", "XAUUSDc", "XAUUSDm", "XAUUSD.c", "XAUUSD.a", "XAUUSD.pro", "XAUUSD.i", "GOLD", "GOLDc", "GOLDm"],
+    "BTC":    ["BTCUSD", "BTCUSDc", "BTCUSDm", "BTCUSD.c", "BTCUSD.a", "BTCUSDT", "BTCUSD.pro", "BTC/USD", "#BTCUSD"],
 }
 
 
@@ -101,7 +101,7 @@ def resolve_broker_symbol(base_sym):
     all_syms = mt5.symbols_get() or []
     for s in all_syms:
         nm = s.name.upper()
-        if (base == "XAUUSD" and ("XAUUSD" in nm or nm == "GOLD")) or (base == "BTC" and "BTCUSD" in nm):
+        if (base == "XAUUSD" and ("XAUUSD" in nm or "GOLD" in nm)) or (base == "BTC" and "BTC" in nm):
             mt5.symbol_select(s.name, True)
             return s.name
     return None
@@ -221,36 +221,59 @@ def main():
                         e_hi = ca.get("entry_high")
                         sl = ca.get("sl")
                         tp1 = ca.get("tp1")
+                        tp2 = ca.get("tp2")
+                        tp3 = ca.get("tp3")
+                        conf = float(ca.get("confidence") or 0)
+                        agree = int(ca.get("agree_count") or 0)
                         ot = str(ca.get("order_type") or "LIMIT")
-                        if e_lo is None or e_hi is None or sl is None or tp1 is None:
+                        if e_lo is None or e_hi is None or sl is None or (tp1 is None and tp2 is None):
                             continue
+                        # Smart TP: default TP2; upgrade to TP3 when confidence >= 80% or 5+/6 AI agree
+                        if tp3 is not None and (conf >= 80 or agree >= 5):
+                            target_tp = float(tp3)
+                            tp_label = "TP3"
+                        elif tp2 is not None:
+                            target_tp = float(tp2)
+                            tp_label = "TP2"
+                        else:
+                            target_tp = float(tp1)
+                            tp_label = "TP1"
                         key = f"{sym}|{side}|{round(float(e_lo),2)}|{round(float(e_hi),2)}|{round(float(sl),2)}"
                         if key in executed:
+                            print(f"[DONE] {sym} {side} zone {e_lo}-{e_hi} already executed earlier.")
                             continue
                         pending_limits[sym] = {
                             "side": side,
                             "low": float(e_lo),
                             "high": float(e_hi),
                             "sl": float(sl),
-                            "tp1": float(tp1),
+                            "tp1": target_tp,
+                            "tp_label": tp_label,
                             "order_type": ot,
                             "key": key,
                             "ts": now,
                         }
-                        print(f"[WATCH LIMIT] {sym} {side} ({ot}) Zone: {e_lo}–{e_hi} | SL={sl} | TP1={tp1}")
+                        bsym = resolve_broker_symbol(sym)
+                        btick = mt5.symbol_info_tick(bsym) if bsym else None
+                        px_info = f"MT5 {bsym}: Bid={btick.bid} Ask={btick.ask}" if btick else f"MT5 symbol NOT FOUND for {sym}"
+                        print(f"[WATCH LIMIT] {sym} {side} ({ot}) Zone: {e_lo}–{e_hi} | SL={sl} | {tp_label}={target_tp} | {px_info}")
                     except Exception as ex:
                         print(f"[WARN] Chart Analysis error ({sym}): {ex}")
 
-            # 2. Watch REAL LIVE MT5 Bid/Ask every 2s & auto-enter when Limit is reached
+            # 2. Watch REAL LIVE MT5 Bid/Ask every 2s & auto-enter when Limit is reached (max 1 per symbol)
             positions = mt5.positions_get() or []
-            if len(positions) < MAX_OPEN_TRADES:
+            open_broker_syms = {getattr(p, "symbol", "") for p in positions}
+            open_count = len(positions)
+            if open_count < MAX_OPEN_TRADES:
                 for sym in list(pending_limits.keys()):
+                    if open_count >= MAX_OPEN_TRADES:
+                        break
                     plan = pending_limits[sym]
                     if (now - plan["ts"]) > LIMIT_EXPIRY_SEC:
                         pending_limits.pop(sym, None)
                         continue
                     broker_sym = resolve_broker_symbol(sym)
-                    if not broker_sym:
+                    if not broker_sym or broker_sym in open_broker_syms:
                         continue
                     tick = mt5.symbol_info_tick(broker_sym)
                     if not tick:
@@ -261,7 +284,8 @@ def main():
                             executed.add(plan["key"])
                             save_executed(executed)
                             pending_limits.pop(sym, None)
-                            break
+                            open_broker_syms.add(broker_sym)
+                            open_count += 1
         except KeyboardInterrupt:
             print("\n[CHART-AUTO] Stopped by user.")
             break
