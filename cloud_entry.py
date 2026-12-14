@@ -214,6 +214,93 @@ def _boot_background():
 _boot_background()
 app = _app_mod.app
 
+# Ensure ONLY 1 News Signal is sent to Telegram even when 2+ news events share the same time
+def _install_single_news_signal_guard():
+    import time as _t
+    _nlock = threading.Lock()
+    _sent_windows = {}  # stage -> last_sent_ts
+
+    def _stage_of(txt: str) -> str:
+        low = (txt or "").lower()
+        if "confirmed" in low or "cancelled" in low or "result" in low:
+            return "release"
+        return "pre"
+
+    def _allow_news_stage(stage: str) -> bool:
+        now = _t.time()
+        with _nlock:
+            last = _sent_windows.get(stage, 0.0)
+            if now - last < 300.0:
+                return False
+            _sent_windows[stage] = now
+            return True
+
+    _orig_notify = getattr(_app_mod, "notify_news_event_async", None)
+    if callable(_orig_notify) and not getattr(_orig_notify, "_single_news_guarded", False):
+        def _guarded_notify(title, lean_side, status_text, extra=""):
+            st = _stage_of(f"{status_text} {extra}")
+            if not _allow_news_stage(st):
+                return
+            return _orig_notify(title, lean_side, status_text, extra)
+        _guarded_notify._single_news_guarded = True
+        _app_mod.notify_news_event_async = _guarded_notify
+
+    _orig_tg = getattr(_app_mod, "send_telegram_text", None)
+    if callable(_orig_tg) and not getattr(_orig_tg, "_single_news_guarded", False):
+        def _guarded_tg(text, *args, **kwargs):
+            if "NEWS SIGNAL" in (text or "").upper():
+                st = _stage_of(text)
+                if not _allow_news_stage(st):
+                    return True, None
+            return _orig_tg(text, *args, **kwargs)
+        _guarded_tg._single_news_guarded = True
+        _app_mod.send_telegram_text = _guarded_tg
+
+try:
+    _install_single_news_signal_guard()
+except Exception as _snge:
+    print(f"[Cloud Entry] single news signal guard skipped: {_snge}")
+
+# Pause normal 12-chart BUY/SELL signals during High-Impact News (±15m) so News Signal takes priority
+def _install_news_window_normal_pause(pre_sec: int = 900, post_sec: int = 900):
+    import time as _t
+    _orig_eval = getattr(_app_mod, "evaluate", None)
+    if not callable(_orig_eval) or getattr(_orig_eval, "_news_pause_wrapped", False):
+        return
+
+    def _active_news_title(now_ts: float):
+        try:
+            with _app_mod.lock:
+                events = list(_app_mod.state.get("news") or [])
+            for ev in events:
+                ev_ts = float(ev.get("ts") or 0)
+                if ev_ts:
+                    delta = ev_ts - now_ts  # >0 before news, <0 after news
+                    if -post_sec <= delta <= pre_sec:
+                        return ev.get("title") or "High-Impact USD News"
+        except Exception:
+            pass
+        return None
+
+    def _guarded_evaluate(*args, **kwargs):
+        res = _orig_eval(*args, **kwargs)
+        if isinstance(res, dict) and res.get("signal") in ("BUY", "SELL"):
+            ev_title = _active_news_title(_t.time())
+            if ev_title:
+                res["signal"] = "WAIT"
+                res["reason"] = f"Paused during News window ({ev_title} ±15m)"
+        return res
+
+    _guarded_evaluate._news_pause_wrapped = True
+    _app_mod.evaluate = _guarded_evaluate
+
+try:
+    _install_news_window_normal_pause()
+except Exception as _npwe:
+    print(f"[Cloud Entry] news window normal pause skipped: {_npwe}")
+
+
+
 try:
     from ai_pool_pro import install_ai_pool
     install_ai_pool()
