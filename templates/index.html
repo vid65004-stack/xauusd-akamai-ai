@@ -5257,15 +5257,25 @@
         }
 
         const tr = data.track_record || {};
-        document.getElementById("trClosedResults").textContent = tr.closed_results ?? 0;
-        document.getElementById("trWinRate").textContent = `${tr.win_rate ?? 0}%`;
-        document.getElementById("trWins").textContent = tr.wins ?? 0;
-        document.getElementById("trNonWins").textContent = tr.non_wins ?? 0;
-        document.getElementById("trTp1Hits").textContent = tr.tp1_hits ?? 0;
-        document.getElementById("trTp2Hits").textContent = tr.tp2_hits ?? 0;
-        document.getElementById("trFullTargets").textContent = tr.full_targets ?? 0;
+        // Start public display fresh from 0 as of 2026-12-14 without deleting track_record.json history
+        const trBase = { closed: 76, wins: 33, non_wins: 43, tp1: 7, tp2: 5, tp3: 21 };
+        const useFresh = Number(tr.closed_results ?? 0) >= trBase.closed;
+        const fWins = useFresh ? Math.max(0, Number(tr.wins ?? 0) - trBase.wins) : Number(tr.wins ?? 0);
+        const fNonWins = useFresh ? Math.max(0, Number(tr.non_wins ?? 0) - trBase.non_wins) : Number(tr.non_wins ?? 0);
+        const fClosed = useFresh ? Math.max(0, Number(tr.closed_results ?? 0) - trBase.closed) : Number(tr.closed_results ?? 0);
+        const fTp1 = useFresh ? Math.max(0, Number(tr.tp1_hits ?? 0) - trBase.tp1) : Number(tr.tp1_hits ?? 0);
+        const fTp2 = useFresh ? Math.max(0, Number(tr.tp2_hits ?? 0) - trBase.tp2) : Number(tr.tp2_hits ?? 0);
+        const fTp3 = useFresh ? Math.max(0, Number(tr.full_targets ?? 0) - trBase.tp3) : Number(tr.full_targets ?? 0);
+        const fWr = fClosed > 0 ? Math.round((fWins / fClosed) * 100) : 0;
+        document.getElementById("trClosedResults").textContent = fClosed;
+        document.getElementById("trWinRate").textContent = `${fWr}%`;
+        document.getElementById("trWins").textContent = fWins;
+        document.getElementById("trNonWins").textContent = fNonWins;
+        document.getElementById("trTp1Hits").textContent = fTp1;
+        document.getElementById("trTp2Hits").textContent = fTp2;
+        document.getElementById("trFullTargets").textContent = fTp3;
 
-        const lc = tr.latest_closed || [];
+        const lc = (tr.latest_closed || []).filter(c => !c.closed_date || String(c.closed_date) >= "2026-12-14");
         const lcEl = document.getElementById("latestClosedList");
         if (lc.length === 0) {
           lcEl.innerHTML = `<div style="color:var(--muted);font-size:0.84rem;">No closed signals graded yet. Waiting for open signals to hit TP1/TP3 or SL.</div>`;
