@@ -29,6 +29,13 @@ if os.path.isfile(_env_path):
         pass
 
 
+# Restore persisted state from Private GitHub Gist before importing app/journals
+try:
+    from cloud_state_sync_pro import restore_state_from_cloud
+    restore_state_from_cloud()
+except Exception as _csre:
+    print(f"[Cloud Entry] cloud_state_sync_pro restore skipped: {_csre}")
+
 _force_cloud = (
     os.environ.get("FORCE_CLOUD_FEED", "").strip().lower() in ("1", "true", "yes")
     or "--cloud" in sys.argv
@@ -218,6 +225,12 @@ try:
     init_flask_security(app)
 except Exception as _sece:
     print(f"[Cloud Entry] ai_security_middleware skipped: {_sece}")
+try:
+    from cloud_state_sync_pro import start_cloud_state_sync
+    start_cloud_state_sync(app)
+except Exception as _csse:
+    print(f"[Cloud Entry] cloud_state_sync_pro start skipped: {_csse}")
+
 
 
 _rate_lock = threading.Lock()
