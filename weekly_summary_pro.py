@@ -163,33 +163,69 @@ def compute_weekly_summary(base_dir=".", week_param="current"):
         pips = _pips_from_trade(tr, sym)
         _record_item(sym, side, ent, outcome, pips)
 
-    # Also merge all 12-symbol signals from daily_signal_journal.json (deduplicating against track_record)
-    dj_raw = _load_json(os.path.join(base_dir, "daily_signal_journal.json"), {})
-    days_map = dj_raw.get("days") if isinstance(dj_raw, dict) else {}
-    if isinstance(days_map, dict):
-        cur = monday
-        while cur <= sunday:
-            dk = cur.strftime("%Y-%m-%d")
-            day_obj = days_map.get(dk)
-            if isinstance(day_obj, dict):
-                sigs = day_obj.get("signals") or []
-                for sg in sigs:
-                    if not isinstance(sg, dict):
-                        continue
-                    sym = _norm_sym(sg.get("symbol"))
-                    side = str(sg.get("side") or "").upper()
-                    ent = sg.get("entry") if sg.get("entry") is not None else sg.get("entry_price")
-                    ts = _to_ts(sg.get("ts") or sg.get("time") or dk)
-                    key = (sym, side, round(float(ent), 2) if ent is not None else None, int((ts or 0) // 60))
-                    if key in seen_keys:
-                        continue
-                    res = str(sg.get("result") or sg.get("status") or "").upper()
-                    if not res or res in ("OPEN", "PENDING", "WAIT"):
-                        continue
-                    seen_keys.add(key)
-                    pips = _pips_from_trade(sg, sym)
-                    _record_item(sym, side, ent, res, pips)
-            cur += datetime.timedelta(days=1)
+    # Also merge all 12-symbol signals from daily_signal_journal.json (list or dict, deduplicating against track_record)
+    dj_raw = _load_json(os.path.join(base_dir, "daily_signal_journal.json"), [])
+    dj_items = []
+    if isinstance(dj_raw, list):
+        dj_items = dj_raw
+    elif isinstance(dj_raw, dict):
+        days_map = dj_raw.get("days")
+        if isinstance(days_map, dict):
+            for dk, day_obj in days_map.items():
+                if isinstance(day_obj, dict):
+                    for sg in (day_obj.get("signals") or []):
+                        if isinstance(sg, dict):
+                            sg_copy = dict(sg)
+                            sg_copy.setdefault("date", dk)
+                            dj_items.append(sg_copy)
+        else:
+            dj_items = dj_raw.get("signals") or dj_raw.get("items") or []
+
+    for sg in dj_items:
+        if not isinstance(sg, dict):
+            continue
+        if sg.get("voided") or str(sg.get("status") or "").upper() == "VOID":
+            continue
+        ts = _to_ts(sg.get("created_ts") or sg.get("ts") or sg.get("date") or sg.get("time"))
+        if ts is None:
+            continue
+        if ts < start_ts or ts > end_ts:
+            continue
+        sym = _norm_sym(sg.get("symbol"))
+        side = str(sg.get("side") or "").upper()
+        ent = sg.get("entry") if sg.get("entry") is not None else sg.get("entry_price")
+        try:
+            ent_key = round(float(ent), 2) if ent is not None else None
+        except Exception:
+            ent_key = None
+        key = (sym, side, ent_key, int(ts // 60))
+        if key in seen_keys:
+            continue
+        res = str(sg.get("result") or sg.get("status") or "").upper()
+        if not res or res in ("OPEN", "PENDING", "WAIT"):
+            continue
+        seen_keys.add(key)
+
+        # Compute pips from hit target or SL if close_price isn't explicitly stored
+        pips = _pips_from_trade(sg, sym)
+        if pips == 0.0 and ent is not None:
+            try:
+                ent_f = float(ent)
+                exit_f = None
+                if sg.get("tp3_hit") or "TP3" in res:
+                    exit_f = sg.get("tp3") or sg.get("tp2") or sg.get("tp1")
+                elif sg.get("tp2_hit") or "TP2" in res:
+                    exit_f = sg.get("tp2") or sg.get("tp1")
+                elif sg.get("tp1_hit") or "TP1" in res:
+                    exit_f = sg.get("tp1")
+                elif sg.get("sl_hit") or "SL" in res:
+                    exit_f = sg.get("sl")
+                if exit_f is not None:
+                    sg_tmp = dict(sg, entry_price=ent_f, close_price=float(exit_f))
+                    pips = _pips_from_trade(sg_tmp, sym)
+            except Exception:
+                pass
+        _record_item(sym, side, ent, res, pips)
 
     # Real News Signal Pro history for the week
     ns_raw = _load_json(os.path.join(base_dir, "news_signal_pro_state.json"), {})

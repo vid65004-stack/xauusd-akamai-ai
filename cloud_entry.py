@@ -207,6 +207,18 @@ def _boot_background():
 _boot_background()
 app = _app_mod.app
 
+try:
+    from ai_pool_pro import install_ai_pool
+    install_ai_pool()
+except Exception as _ape:
+    print(f"[Cloud Entry] ai_pool_pro skipped: {_ape}")
+
+try:
+    from ai_security_middleware import init_flask_security
+    init_flask_security(app)
+except Exception as _sece:
+    print(f"[Cloud Entry] ai_security_middleware skipped: {_sece}")
+
 
 _rate_lock = threading.Lock()
 _rate_hits = {}
@@ -269,6 +281,9 @@ def _gzip_response(response):
     from flask import request as _req
     try:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
+        if _req.is_secure or (_req.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower() == "https":
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
         response.headers.setdefault(
@@ -373,6 +388,18 @@ try:
     app.register_blueprint(create_pro_suite_blueprint())
 except Exception as _pse:
     print(f"[Cloud Entry] pro_suite_pro skipped: {_pse}")
+
+try:
+    from mtf_forecast_pro import create_mtf_forecast_blueprint
+    app.register_blueprint(create_mtf_forecast_blueprint())
+except Exception as _mfe:
+    print(f"[Cloud Entry] mtf_forecast_pro skipped: {_mfe}")
+
+try:
+    from pattern_scanner_pro import create_pattern_scanner_blueprint
+    app.register_blueprint(create_pattern_scanner_blueprint())
+except Exception as _psce:
+    print(f"[Cloud Entry] pattern_scanner_pro skipped: {_psce}")
 
 
 @app.route("/favicon.png")

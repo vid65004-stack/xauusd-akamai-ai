@@ -1,4 +1,4 @@
-﻿"""
+﻿"""ឲ
 Additive Authentication & Dev/Founder Approval Blueprint (/api/auth/*) for AKAMAI AI SIGNAL.
 - Normal users register with approved=False (locked until Dev · Founder unlocks them).
 - Saves every checkout order in payment_requests.json + users.json and notifies Founder via Telegram
@@ -328,6 +328,72 @@ def _save_pay_requests(reqs):
         pass
 
 
+_bf_lock = threading.Lock()
+_login_fails = {}  # (ip, email) -> [timestamps]
+_reg_hits = {}     # ip -> [timestamps]
+_BF_MAX_FAILS = 5
+_BF_WINDOW_SEC = 600
+
+
+def _client_ip():
+    fwd = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    return fwd or (request.remote_addr or "unknown")
+
+
+def _is_https():
+    return bool(request.is_secure or (request.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower() == "https")
+
+
+def _set_session_cookie(resp, tok, max_age=None):
+    resp.set_cookie(
+        "akamai_session",
+        tok,
+        max_age=max_age,
+        httponly=True,
+        samesite="Lax",
+        secure=_is_https(),
+    )
+
+
+def _check_login_locked(ip, email):
+    now = time.time()
+    key = (ip, (email or "").lower())
+    with _bf_lock:
+        arr = [t for t in _login_fails.get(key, []) if now - t < _BF_WINDOW_SEC]
+        _login_fails[key] = arr
+        if len(arr) >= _BF_MAX_FAILS:
+            rem = int(max(1, _BF_WINDOW_SEC - (now - arr[0])))
+            return True, rem
+    return False, 0
+
+
+def _record_login_fail(ip, email):
+    now = time.time()
+    key = (ip, (email or "").lower())
+    with _bf_lock:
+        arr = [t for t in _login_fails.get(key, []) if now - t < _BF_WINDOW_SEC]
+        arr.append(now)
+        _login_fails[key] = arr
+
+
+def _clear_login_fail(ip, email):
+    key = (ip, (email or "").lower())
+    with _bf_lock:
+        _login_fails.pop(key, None)
+
+
+def _check_register_rate(ip):
+    now = time.time()
+    with _bf_lock:
+        arr = [t for t in _reg_hits.get(ip, []) if now - t < 3600]
+        if len(arr) >= 10:
+            _reg_hits[ip] = arr
+            return False
+        arr.append(now)
+        _reg_hits[ip] = arr
+    return True
+
+
 def _hash_pw(password, salt=None):
     salt = salt or secrets.token_hex(16)
     dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120000).hex()
@@ -504,6 +570,8 @@ def create_auth_blueprint():
 
     @bp.route("/api/auth/register", methods=["POST"])
     def api_auth_register():
+        if not _check_register_rate(_client_ip()):
+            return jsonify({"ok": False, "error": "Too many registration attempts. Please try again later."}), 429
         data = request.get_json(silent=True) or {}
         email = (data.get("email") or "").strip().lower()
         password = data.get("password") or ""
@@ -549,7 +617,7 @@ def create_auth_blueprint():
             "ok": True,
             "user": {"email": email, "name": name, "role": "user", "approved": False},
         }))
-        resp.set_cookie("akamai_session", tok, max_age=30 * 86400, httponly=True, samesite="Lax")
+        _set_session_cookie(resp, tok, max_age=30 * 86400)
         return resp
 
     @bp.route("/api/auth/login", methods=["POST"])
@@ -557,6 +625,11 @@ def create_auth_blueprint():
         data = request.get_json(silent=True) or {}
         email = (data.get("email") or "").strip().lower()
         password = data.get("password") or ""
+        ip = _client_ip()
+        locked, rem_sec = _check_login_locked(ip, email)
+        if locked:
+            mins = max(1, (rem_sec + 59) // 60)
+            return jsonify({"ok": False, "error": f"Too many failed login attempts. Please wait {mins} minute(s)."}), 429
         otp = (data.get("otp") or "").strip()
         remember = bool(data.get("remember", True))
         ttl = (30 * 86400) if remember else 86400
@@ -577,12 +650,14 @@ def create_auth_blueprint():
                 "ok": True,
                 "user": {"email": FOUNDER_EMAIL, "name": "Dev · Founder", "role": "founder", "approved": True},
             }))
-            resp.set_cookie("akamai_session", tok, max_age=ttl if remember else None, httponly=True, samesite="Lax")
+            _clear_login_fail(ip, email)
+            _set_session_cookie(resp, tok, max_age=ttl if remember else None)
             return resp
 
         users = _load_users()
         u = users.get(email)
         if not u or not _verify_pw(password, u.get("pw", "")):
+            _record_login_fail(ip, email)
             return jsonify({"ok": False, "error": "Invalid email or password."}), 401
 
         if not otp:
@@ -604,7 +679,8 @@ def create_auth_blueprint():
             "ok": True,
             "user": {"email": email, "name": u["name"], "role": role, "approved": approved, "plan": plan, "requested_plan": (u.get("requested_plan") or "").lower()},
         }))
-        resp.set_cookie("akamai_session", tok, max_age=ttl if remember else None, httponly=True, samesite="Lax")
+        _clear_login_fail(ip, email)
+        _set_session_cookie(resp, tok, max_age=ttl if remember else None)
         return resp
 
     @bp.route("/api/auth/forgot_password", methods=["POST"])
@@ -655,7 +731,7 @@ def create_auth_blueprint():
             "ok": True,
             "user": {"email": email, "name": u.get("name", email.split("@")[0]), "role": role, "approved": approved, "plan": plan},
         }))
-        resp.set_cookie("akamai_session", tok, max_age=30 * 86400, httponly=True, samesite="Lax")
+        _set_session_cookie(resp, tok, max_age=30 * 86400)
         return resp
 
     @bp.route("/api/auth/google/start")
@@ -743,7 +819,7 @@ def create_auth_blueprint():
 
         resp = make_response(redirect("/"))
         resp.delete_cookie("akamai_g_state")
-        resp.set_cookie("akamai_session", tok, max_age=30 * 86400, httponly=True, samesite="Lax")
+        _set_session_cookie(resp, tok, max_age=30 * 86400)
         return resp
 
     @bp.route("/api/auth/logout", methods=["POST"])
