@@ -3704,7 +3704,7 @@
           </div>
           <div class="akamai-hm-item">
             <div class="akamai-hm-num" data-roll-to="3000">3000<span style="font-size:0.65em;color:#22d3ee;">+</span></div>
-            <div class="akamai-hm-lbl">Nits Precision</div>
+            <div class="akamai-hm-lbl">Pips Precision</div>
           </div>
         </div>
         <div class="akamai-hero3d-swatches">
@@ -3770,7 +3770,7 @@
 
     <div id="akamaiTrustStrip" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 16px;margin:0 0 12px;border-radius:12px;background:linear-gradient(90deg,rgba(15,23,42,0.92),rgba(30,41,59,0.75));border:1px solid rgba(251,191,36,0.22);font-size:0.8rem;">
       <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;color:#cbd5e1;">
-        <span style="color:#4ade80;font-weight:800;">✓ 100% Verified Outcomes</span>
+        <span style="color:#4ade80;font-weight:800;">✓ Live-Tracked Outcomes</span>
         <span>•</span>
         <span style="color:#fbbf24;font-weight:700;">⚡ 12 Pairs · 24/7 Cloud</span>
         <span>•</span>
@@ -4043,7 +4043,7 @@
         <div id="weeklySummaryCard" style="margin-bottom:16px;padding:16px;border-radius:14px;border:1px solid rgba(251,191,36,0.35);background:linear-gradient(155deg,rgba(16,26,48,0.94),rgba(8,14,28,0.96));">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
             <div>
-              <div style="font-weight:800;font-size:1rem;color:#fde68a;">🧨 Weekly Signal Summary (100% Real Results)</div>
+              <div style="font-weight:800;font-size:1rem;color:#fde68a;">🧨 Weekly Signal Summary (Live-Tracked Results)</div>
               <div id="wsWeekLabel" style="font-size:0.78rem;color:#94a3b8;margin-top:2px;">Loading weekly data...</div>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -7105,7 +7105,7 @@
       ["Tightest SL", "SL តូចបំផុត"],
       ["Timeframe 1m to 4h", "Timeframe 1m ដល់ 4h"],
       ["Click any symbol for full details", "ចុចលើគូណាមួយដើម្បីមើលលម្អិត"],
-      ["🧨 Weekly Signal Summary (100% Real Results)", "🧨 Weekly Signal Summary (លទ្ធផលជាក់ស្ដែង)"],
+      ["🧨 Weekly Signal Summary (Live-Tracked Results)", "🧨 Weekly Signal Summary (លទ្ធផលជាក់ស្ដែង)"],
       ["This Week", "សប្ដាហ៍នេះ"],
       ["Last Week", "សប្ដាហ៍មុន"],
       ["📨 Send Telegram", "📨 ផ្ញើ Telegram"],
@@ -7681,7 +7681,7 @@
             <label class="auth-label" for="payEmail">Account Email</label>
             <input id="payEmail" class="auth-input" type="email" placeholder="name@example.com" />
 
-            <label class="auth-label" for="payPassword">Account Password</label>
+            <label class="auth-label" for="payPassword">Create / Confirm Account Password (to link VIP access)</label>
             <input id="payPassword" class="auth-input" type="password" placeholder="Enter your password" />
 
             <div id="payErrMsg" class="auth-err"></div>
@@ -9062,7 +9062,7 @@
           const r = await fetch(`/api/weekly_summary?week=${encodeURIComponent(curWeek)}`, { cache: "no-store" });
           const d = await r.json();
           if (!d || !d.ok) return;
-          if (lblEl) lblEl.textContent = `Week: ${d.week_label} • 100% Real Verified Results`;
+          if (lblEl) lblEl.textContent = `Week: ${d.week_label} • Every Signal Recorded`;
           if (gridEl) {
             const netCol = d.net_pips >= 0 ? "#4ade80" : "#f87171";
             gridEl.innerHTML = `
@@ -9626,5 +9626,9 @@
     setInterval(loadMacroRadar, 60000);
   })();
   </script>
+
+<footer style="max-width:1280px;margin:28px auto 24px;padding:14px 18px;border-top:1px solid rgba(148,163,184,0.16);text-align:center;color:#94a3b8;font-size:0.78rem;line-height:1.55;">
+  <strong style="color:#cbd5e1;">AKAMAI AI SIGNAL</strong> • Every signal is live-tracked for educational and market analysis purposes only. Trading involves risk and losses can exceed deposits. <strong>Not financial advice.</strong>
+</footer>
 </body>
 </html>
