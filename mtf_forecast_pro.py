@@ -417,6 +417,9 @@ def _run_6ai_for_symbol(sym, force=False):
                 "daily_note": f"24h {metrics['chg_1d']:+.2f}%, RSI {metrics['rsi_d']}",
                 "weekly_note": f"7d {metrics['chg_7d']:+.2f}%, S/R {metrics['support']}-{metrics['resistance']}",
                 "monthly_note": f"30d {metrics['chg_30d']:+.2f}%, range pos {metrics['range_pos']}%",
+                "daily_note_km": metrics["daily_reason_km"],
+                "weekly_note_km": metrics["weekly_reason_km"],
+                "monthly_note_km": metrics["monthly_reason_km"],
             })
 
     payload = {
@@ -539,7 +542,12 @@ def create_mtf_forecast_blueprint():
         now = time.time()
         force = request.args.get("force") == "1"
         with _cache_lock:
-            if not force and _overview_cache["data"] and (now - _overview_cache["ts"]) < 120.0:
+            if (
+                not force
+                and _overview_cache["data"]
+                and len(_overview_cache["data"].get("items") or []) > 0
+                and (now - _overview_cache["ts"]) < 120.0
+            ):
                 return jsonify(_overview_cache["data"])
 
         # Fast fallback if background pre-analysis hasn't finished its first cycle yet
@@ -582,14 +590,17 @@ def create_mtf_forecast_blueprint():
 
     @bp.route("/api/pro/mtf_ai_forecast", methods=["POST"])
     def api_pro_mtf_ai_forecast():
-        data = request.get_json(silent=True) or {}
-        sym = (data.get("symbol") or "XAUUSD").strip().upper()
-        if sym not in ALL_12_SYMBOLS:
-            sym = "XAUUSD"
-        force = bool(data.get("force"))
-        payload = _run_6ai_for_symbol(sym, force=force)
-        if not payload:
-            return jsonify({"ok": False, "error": f"Cloud data unavailable for {sym} right now."}), 400
-        return jsonify(payload)
+        try:
+            data = request.get_json(silent=True) or {}
+            sym = (data.get("symbol") or "XAUUSD").strip().upper()
+            if sym not in ALL_12_SYMBOLS:
+                sym = "XAUUSD"
+            force = bool(data.get("force"))
+            payload = _run_6ai_for_symbol(sym, force=force)
+            if not payload:
+                return jsonify({"ok": False, "error": f"Cloud data unavailable for {sym} right now."}), 400
+            return jsonify(payload)
+        except Exception as exc:
+            return jsonify({"ok": False, "error": f"Forecast error: {exc}"}), 500
 
     return bp
