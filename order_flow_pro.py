@@ -91,7 +91,7 @@ def compute_order_flow(sym: str, side_hint: str = ""):
     # Alignment check against side_hint (BUY / SELL)
     sh = (side_hint or "").strip().upper()
     aligned = None
-    if sh in ("BUY", "SELL"):
+    if sh in ("BUY", "SELL") and bias in ("BULLISH", "BEARISH"):
         aligned = (sh == "BUY" and bias == "BULLISH") or (sh == "SELL" and bias == "BEARISH")
 
     if vol_ratio < 0.55:
@@ -111,12 +111,50 @@ def compute_order_flow(sym: str, side_hint: str = ""):
         label_en = f"Neutral Flow ({delta_pct:+.0f}% 5m Delta • {vol_ratio}x Vol • {wick_note_en})"
         label_km = f"Order Flow រេ ({delta_pct:+.0f}% Delta • {vol_ratio}x Vol • {wick_note_km})"
 
+    # --- Sniper Confluence Grade (Order Flow + Volume + Liquidity Sweep + Killzone) ---
+    # 1) Liquidity Sweep check on recent 25 M1 bars
+    prev_hi = max(float(b["high"]) for b in bars[-25:-3]) if len(bars) >= 25 else max(float(b["high"]) for b in bars[:-1])
+    prev_lo = min(float(b["low"]) for b in bars[-25:-3]) if len(bars) >= 25 else min(float(b["low"]) for b in bars[:-1])
+    recent_hi = max(float(b["high"]) for b in bars[-3:])
+    recent_lo = min(float(b["low"]) for b in bars[-3:])
+    sweep_bull = recent_lo < prev_lo and c > prev_lo
+    sweep_bear = recent_hi > prev_hi and c < prev_hi
+    has_sweep = (sweep_bull and (sh == "BUY" or bias == "BULLISH")) or (sweep_bear and (sh == "SELL" or bias == "BEARISH"))
+
+    # 2) ICT Killzone check (Cambodia ICT = UTC+7: London 14:00-17:30, NY 19:30-23:30)
+    utc_now = time.gmtime()
+    kh_mins = ((utc_now.tm_hour + 7) % 24) * 60 + utc_now.tm_min
+    in_killzone = (14 * 60 <= kh_mins <= 17 * 60 + 30) or (19 * 60 + 30 <= kh_mins <= 23 * 60 + 30)
+
+    pts = 0
+    if aligned is True:
+        pts += 1
+    if vol_ratio >= 0.90:
+        pts += 1
+    if has_sweep:
+        pts += 1
+    if in_killzone:
+        pts += 1
+
+    grade = "A+" if pts >= 4 else ("A" if pts == 3 else ("B" if pts == 2 else "C"))
+    kz_en = "Killzone" if in_killzone else "Off-Killzone"
+    kz_km = "ម៉ោងមាស Killzone" if in_killzone else "ម៉ោងស្ងាត់"
+    sw_en = " • Sweep✓" if has_sweep else ""
+    sw_km = " • បោក SL រួច✓" if has_sweep else ""
+
+    label_en = f"[{grade} Sniper] {label_en} • {kz_en}{sw_en}"
+    label_km = f"[{grade} Sniper] {label_km} • {kz_km}{sw_km}"
+
     res = {
         "ok": True,
         "symbol": sym,
         "bias": bias,
         "status": status,
         "aligned": aligned,
+        "grade": grade,
+        "score": pts,
+        "has_sweep": has_sweep,
+        "in_killzone": in_killzone,
         "delta_5m_pct": delta_pct,
         "delta_15m_pct": delta_15m_pct,
         "vol_ratio": vol_ratio,
