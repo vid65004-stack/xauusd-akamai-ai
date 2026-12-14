@@ -5933,7 +5933,11 @@
         const a = d.active;
 
         const nowSec = Math.floor(Date.now() / 1000);
-        const upcoming = (st.news || []).filter(e => (e.ts || 0) > nowSec - 900).sort((x, y) => (x.ts || 0) - (y.ts || 0))[0];
+        const newsPool = []
+          .concat(st.next_release ? [st.next_release] : [])
+          .concat(Array.isArray(st.this_week_news) ? st.this_week_news : [])
+          .concat(Array.isArray(st.news) ? st.news : []);
+        const upcoming = newsPool.filter(e => Number((e && e.ts) || 0) > nowSec - 900).sort((x, y) => Number(x.ts || 0) - Number(y.ts || 0))[0];
         const refTs = (upcoming && upcoming.ts) || (a && a.ts) || 0;
         const delta = refTs ? (refTs - nowSec) : 0;
         const fcVal = (upcoming && upcoming.forecast) ? upcoming.forecast : "—";
