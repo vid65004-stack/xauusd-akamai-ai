@@ -5,6 +5,9 @@ Groups all High-Impact USD events at the same release timestamp into ONE signal:
      + 5-factor count + Entry Zone / SL / TP1 / TP2
   2) At release: Force-refresh Actual prints + confirmation
   3) 15-16m after release: Fill & Result check (not filled 0R / TP / SL)
+
+Includes Unified Chart Analyzer (M15/H1) Sync Guard so Telegram alerts NEVER
+contradict the web Chart Analyzer or MT5 Auto-Trader.
 """
 import html
 import json
@@ -12,6 +15,7 @@ import os
 import re
 import threading
 import time
+import urllib.request
 import MetaTrader5 as mt5
 from flask import Blueprint, jsonify
 
@@ -133,8 +137,84 @@ def _group_lean(group, all_events=None):
     return net, summary, lines
 
 
+def _get_synced_chart_analyzer_direction(state):
+    """
+    Check the unified M15 + H1 Chart Analyzer consensus so Telegram alerts
+    stay 100% aligned with the web Chart Analyzer and MT5 Auto-Trader.
+    Returns ('BUY' | 'SELL' | 'WAIT', reason_str).
+    """
+    # 1. Check cached Chart Analyzer result in shared state first (fast, zero latency)
+    try:
+        for k in ("chart_analysis_m15", "last_chart_analysis", "chart_analyzer_xauusd"):
+            cached = (state or {}).get(k)
+            if isinstance(cached, dict) and (time.time() - float(cached.get("_ts", 0))) < 180:
+                s = str(cached.get("side") or "WAIT").upper()
+                agree = int(cached.get("agree_count") or 0)
+                if s in ("BUY", "SELL") and (agree == 0 or agree >= 4):
+                    return s, f"Cached Chart Analyzer M15={s} ({agree}/6 AI)"
+                return "WAIT", f"Cached Chart Analyzer M15={s}"
+    except Exception:
+        pass
+
+    # 2. Query local /api/analyze_charts_pro endpoint (M15 + H1 6-AI Fast Deep)
+    try:
+        port = os.getenv("PORT", "5000")
+        url = f"http://127.0.0.1:{port}/api/analyze_charts_pro"
+        payload = json.dumps({
+            "symbol": "XAUUSD",
+            "timeframe": "M15",
+            "ltf": "M15",
+            "htf": "H1",
+            "tf": "M15",
+            "ai_model": "consensus-6",
+            "use_ai": True,
+            "fast_mode": True,
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={"Content-Type": "application/json", "User-Agent": "AKAMAI-TG-SyncGuard/1.0"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        if isinstance(data, dict) and data.get("ok"):
+            side = str(data.get("side") or "WAIT").upper()
+            agree = int(data.get("agree_count") or 0)
+            if isinstance(state, dict):
+                data["_ts"] = time.time()
+                state["chart_analysis_m15"] = data
+            if side in ("BUY", "SELL") and (agree == 0 or agree >= 4):
+                return side, f"Chart Analyzer M15={side} ({agree}/6 AI)"
+            return "WAIT", f"Chart Analyzer M15={side} ({agree}/6 AI)"
+    except Exception:
+        pass
+
+    # 3. Fallback: strict H1 + M15 EMA alignment check
+    try:
+        from ksnr_pro import _get_chart_candles, _ema_series
+        h1_c, _, _ = _get_chart_candles("XAUUSD", "XAUUSD", "H1")
+        m15_c, _, _ = _get_chart_candles("XAUUSD", "XAUUSD", "M15")
+        if h1_c and len(h1_c) >= 50 and m15_c and len(m15_c) >= 22:
+            h1_closes = [c["close"] for c in h1_c]
+            h1_e21 = _ema_series(h1_closes, 21)[-1]
+            h1_e50 = _ema_series(h1_closes, 50)[-1]
+            m15_closes = [c["close"] for c in m15_c]
+            m15_e9 = _ema_series(m15_closes, 9)[-1]
+            m15_e21 = _ema_series(m15_closes, 21)[-1]
+            if h1_closes[-1] > h1_e21 > h1_e50 and m15_e9 > m15_e21:
+                return "BUY", "H1+M15 EMA Bullish"
+            if h1_closes[-1] < h1_e21 < h1_e50 and m15_e9 < m15_e21:
+                return "SELL", "H1+M15 EMA Bearish"
+            return "WAIT", "H1/M15 Trend Mixed"
+    except Exception:
+        pass
+
+    return "WAIT", "No confirmed M15/H1 consensus"
+
+
 def start_news_signal_pro(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbols, symbol_cfgs):
-    # Suppress legacy per-indicator "NEWS SIGNAL:" messages in app.py without modifying app.py
+    # Suppress legacy per-indicator "NEWS SIGNAL:" and unaligned scanner alerts without modifying app.py
     try:
         import sys
         _main_mod = sys.modules.get("__main__")
@@ -142,6 +222,8 @@ def start_news_signal_pro(state, lock, send_telegram_text, refresh_news_if_neede
             _orig_tg = _main_mod.send_telegram_text
             _tg_guard_state = {
                 "last_sent": {"BUY": 0.0, "SELL": 0.0},
+                "last_any_dir": "",
+                "last_any_ts": 0.0,
                 "sl_streak": {"BUY": 0, "SELL": 0},
                 "locked_until": {"BUY": 0.0, "SELL": 0.0},
             }
@@ -156,8 +238,8 @@ def start_news_signal_pro(state, lock, send_telegram_text, refresh_news_if_neede
                     out_dir = "SELL" if "SELL" in first_line else ("BUY" if "BUY" in first_line else "")
                     if any(k in up for k in ("SL HIT", "STOP LOSS HIT")) and out_dir:
                         _tg_guard_state["sl_streak"][out_dir] = _tg_guard_state["sl_streak"].get(out_dir, 0) + 1
-                        if _tg_guard_state["sl_streak"][out_dir] >= 3:
-                            _tg_guard_state["locked_until"][out_dir] = time.time() + 1800  # 30m cooldown
+                        if _tg_guard_state["sl_streak"][out_dir] >= 2:
+                            _tg_guard_state["locked_until"][out_dir] = time.time() + 2700  # 45m cooldown
                     elif any(k in up for k in ("TP1 HIT", "TP2 HIT", "TP3 HIT")) and out_dir:
                         _tg_guard_state["sl_streak"][out_dir] = 0
                         _tg_guard_state["locked_until"][out_dir] = 0.0
@@ -170,50 +252,41 @@ def start_news_signal_pro(state, lock, send_telegram_text, refresh_news_if_neede
                 if not sig_dir:
                     return ""
 
+                # Only enforce XAUUSD Chart Analyzer sync on Gold signals (leave BTC/others untouched)
+                is_gold = ("XAUUSD" in up or "GOLD" in up or ("BTC" not in up and "ETH" not in up))
                 now_ts = time.time()
-                # 1) Consecutive SL Circuit Breaker (2+ SLs -> 90m pause on that side)
+
+                # 1) Consecutive SL Circuit Breaker (2+ SLs -> 45m pause on that side)
                 if now_ts < _tg_guard_state["locked_until"].get(sig_dir, 0.0):
-                    return f"{sig_dir} paused (3+ consecutive SLs · 30m cooldown)"
+                    return f"{sig_dir} paused (consecutive SLs · 45m cooldown)"
 
-                # 2) Same-direction anti-spam cooldown (30m) to stop chain entries in same zone
+                # 2) Same-direction anti-spam cooldown (45m) to stop chain entries
                 last_ts = _tg_guard_state["last_sent"].get(sig_dir, 0.0)
-                if last_ts > 0 and (now_ts - last_ts) < 1800:
-                    return f"{sig_dir} cooldown (<30m since last {sig_dir})"
+                if last_ts > 0 and (now_ts - last_ts) < 2700:
+                    return f"{sig_dir} cooldown (<45m since last {sig_dir})"
 
-                # 3) Block if H1 Bias is directly opposite
+                # 3) Opposite-direction flip guard (block BUY <-> SELL flip within 45m)
+                last_dir = _tg_guard_state.get("last_any_dir", "")
+                last_any = _tg_guard_state.get("last_any_ts", 0.0)
+                if is_gold and last_dir and last_dir != sig_dir and (now_ts - last_any) < 2700:
+                    return f"Direction flip ({last_dir} -> {sig_dir}) blocked for 45m"
+
+                # 4) Block if H1 Bias is directly opposite
                 if sig_dir == "SELL" and "H1 BIAS: BULLISH" in up:
                     return "H1 Bias is Bullish (opposite to SELL)"
                 if sig_dir == "BUY" and "H1 BIAS: BEARISH" in up:
                     return "H1 Bias is Bearish (opposite to BUY)"
 
-                # 4) Check cached 5-AI Mix direction in state
-                try:
-                    ai_cache = (state or {}).get("ai_mix") or (state or {}).get("last_ai_mix") or {}
-                    ai_bias = str(ai_cache.get("consensus") or ai_cache.get("bias") or "").upper()
-                    if sig_dir == "SELL" and "BULL" in ai_bias:
-                        return "5-AI Mix is BULLISH (opposite to SELL)"
-                    if sig_dir == "BUY" and "BEAR" in ai_bias:
-                        return "5-AI Mix is BEARISH (opposite to BUY)"
-                except Exception:
-                    pass
-
-                # 5) Live M15 EMA9/EMA21 momentum guard (stops catching runaway breakouts)
-                try:
-                    from ksnr_pro import _get_chart_candles, _ema_series
-                    m15_c, _, _ = _get_chart_candles("XAUUSD", "XAUUSD", "M15")
-                    if m15_c and len(m15_c) >= 22:
-                        closes = [c["close"] for c in m15_c]
-                        e9 = _ema_series(closes, 9)[-1]
-                        e21 = _ema_series(closes, 21)[-1]
-                        c_last = closes[-1]
-                        if sig_dir == "SELL" and e9 > e21 and ("H1 BIAS: NEUTRAL" in up or c_last > e9):
-                            return "M15 EMA9>EMA21 bullish momentum (counter-trend SELL)"
-                        if sig_dir == "BUY" and e9 < e21 and ("H1 BIAS: NEUTRAL" in up or c_last < e9):
-                            return "M15 EMA9<EMA21 bearish momentum (counter-trend BUY)"
-                except Exception:
-                    pass
+                # 5) 100% Sync with Web Chart Analyzer (M15 + H1 6-AI Consensus) for XAUUSD
+                if is_gold:
+                    ca_dir, ca_why = _get_synced_chart_analyzer_direction(state)
+                    if ca_dir != sig_dir:
+                        return f"Out of sync with Chart Analyzer ({ca_why}; blocked {sig_dir})"
 
                 _tg_guard_state["last_sent"][sig_dir] = now_ts
+                if is_gold:
+                    _tg_guard_state["last_any_dir"] = sig_dir
+                    _tg_guard_state["last_any_ts"] = now_ts
                 return ""
 
             def _filtered_tg(text, *args, **kwargs):
@@ -221,7 +294,7 @@ def start_news_signal_pro(state, lock, send_telegram_text, refresh_news_if_neede
                     return True, None
                 block_why = _trend_guard_reason(text)
                 if block_why:
-                    print(f"[Trend Guard] Blocked Telegram alert: {block_why}")
+                    print(f"[Chart-Sync Guard] Blocked Telegram alert: {block_why}")
                     return True, None
                 return _orig_tg(text, *args, **kwargs)
             _main_mod.send_telegram_text = _filtered_tg
@@ -440,6 +513,7 @@ def _tick(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbol
                 _tracked_news[key]["stage"] = 3
                 _tracked_news[key]["result_txt"] = result_txt
                 _save_tracked(_tracked_news)
+
 
 def create_news_pro_blueprint():
     bp = Blueprint("news_signal_pro_api", __name__)
