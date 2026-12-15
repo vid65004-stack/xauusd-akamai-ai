@@ -1,10 +1,10 @@
 """
-Additive 3-Stage News Signal Module for XAUUSD Signal Desk.
-Groups all High-Impact USD events at the same release timestamp into ONE signal:
-  1) 10m before release: Force-emits a BUY or SELL signal (never WAIT, never skipped),
-     with ties broken by Fundamental Analysis / M15-M5 bias / deterministic fallback.
-  2) At release: Force-refresh Actual prints + confirmation
-  3) 15-16m after release: Fill & Result check (not filled 0R / TP / SL)
+Standalone Tier-1 High-Impact USD News Signal Module for XAUUSD Signal Desk.
+Isolated from Chart Analyzer: does NOT block or guard general/chart signals,
+and does NOT depend on Chart Analyzer direction.
+Filters strictly for major high-impact USD news events (NFP, CPI, FOMC/Fed,
+PPI, GDP, PCE, Retail Sales, Jobless/Unemployment) and emits ONE signal
+(BUY or SELL, never WAIT) 10 minutes before release.
 """
 import html
 import json
@@ -25,6 +25,59 @@ _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 _STATE_FILE = os.path.join(_BASE_DIR, "news_signal_pro_state.json")
 _news_pro_lock = threading.Lock()
 _fallback_toggle = {"next_side": "BUY"}
+
+# Major high-impact USD news keywords (NFP, CPI, FOMC/Fed, PPI, GDP, PCE, Retail Sales, Claims)
+_MAJOR_USD_KEYWORDS = (
+    "non-farm",
+    "nonfarm",
+    "nfp",
+    "payroll",
+    "cpi",
+    "consumer price",
+    "fomc",
+    "fed interest",
+    "fed rate",
+    "federal reserve",
+    "interest rate decision",
+    "powell",
+    "ppi",
+    "producer price",
+    "gdp",
+    "gross domestic product",
+    "pce",
+    "retail sales",
+    "unemployment rate",
+    "jobless claims",
+    "initial claims",
+)
+
+
+def _is_major_high_impact_usd(ev):
+    """Return True only if the event is a major high-impact USD release (NFP, CPI, FOMC, etc.)."""
+    if not isinstance(ev, dict):
+        return False
+
+    curr = str(ev.get("currency") or ev.get("country") or "USD").strip().upper()
+    if curr not in ("USD", "US", "UNITED STATES", ""):
+        return False
+
+    impact = str(ev.get("impact") or ev.get("importance") or "HIGH").strip().upper()
+    if impact and impact not in ("HIGH", "3", "MAJOR", "HIGH IMPACT"):
+        return False
+
+    title = str(ev.get("title") or ev.get("name") or ev.get("event") or "").strip().lower()
+    if not title:
+        return False
+
+    # Match whole tokens like "cpi", "ppi", "gdp", "pce", "nfp", or phrase substrings
+    for kw in _MAJOR_USD_KEYWORDS:
+        if kw in ("cpi", "ppi", "gdp", "pce", "nfp"):
+            if re.search(rf"(?<![a-z0-9]){re.escape(kw)}(?![a-z0-9])", title):
+                return True
+        else:
+            if kw in title:
+                return True
+    return False
 
 
 def _load_tracked():
@@ -122,8 +175,6 @@ def _group_lean(group, all_events=None):
         net = "BUY"
     elif sells > buys:
         net = "SELL"
-    elif buys > 0 and buys == sells:
-        net, tie_note = _fundamental_tiebreaker(all_events or [])
     else:
         net, tie_note = _fundamental_tiebreaker(all_events or [])
 
@@ -133,129 +184,20 @@ def _group_lean(group, all_events=None):
     return net, summary, lines
 
 
-def _get_synced_chart_analyzer_direction(state):
-    """
-    Check the unified M15 + H1 Chart Analyzer consensus so regular Telegram alerts
-    stay aligned with the web Chart Analyzer and MT5 Auto-Trader.
-    Returns ('BUY' | 'SELL' | 'WAIT', reason_str).
-    """
-    try:
-        for k in ("chart_analysis_m15", "last_chart_analysis", "chart_analyzer_xauusd"):
-            cached = (state or {}).get(k)
-            if isinstance(cached, dict) and (time.time() - float(cached.get("_ts", 0))) < 240:
-                s = str(cached.get("side") or "WAIT").upper()
-                agree = int(cached.get("agree_count") or 0)
-                if s in ("BUY", "SELL") and (agree == 0 or agree >= 4):
-                    return s, f"Cached Chart Analyzer M15={s} ({agree}/6 AI)"
-                return "WAIT", f"Cached Chart Analyzer M15={s}"
-    except Exception:
-        pass
-
-    try:
-        from ksnr_pro import _get_chart_candles, _ema_series
-        h1_c, _, _ = _get_chart_candles("XAUUSD", "XAUUSD", "H1")
-        m15_c, _, _ = _get_chart_candles("XAUUSD", "XAUUSD", "M15")
-        if h1_c and len(h1_c) >= 50 and m15_c and len(m15_c) >= 22:
-            h1_closes = [c["close"] for c in h1_c]
-            h1_e21 = _ema_series(h1_closes, 21)[-1]
-            h1_e50 = _ema_series(h1_closes, 50)[-1]
-            m15_closes = [c["close"] for c in m15_c]
-            m15_e9 = _ema_series(m15_closes, 9)[-1]
-            m15_e21 = _ema_series(m15_closes, 21)[-1]
-            if h1_closes[-1] > h1_e21 > h1_e50 and m15_e9 > m15_e21:
-                return "BUY", "H1+M15 EMA Bullish"
-            if h1_closes[-1] < h1_e21 < h1_e50 and m15_e9 < m15_e21:
-                return "SELL", "H1+M15 EMA Bearish"
-            return "WAIT", "H1/M15 Trend Mixed"
-    except Exception:
-        pass
-
-    return "WAIT", "No confirmed M15/H1 consensus"
-
-
 def start_news_signal_pro(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbols, symbol_cfgs):
+    # Only suppress legacy raw "<b>NEWS SIGNAL:" lines so News Signal Pro does not duplicate;
+    # leave Chart Analyzer and general signals completely untouched and independent.
     try:
         import sys
         _main_mod = sys.modules.get("__main__")
         if _main_mod and hasattr(_main_mod, "send_telegram_text") and not getattr(_main_mod, "_news_pro_tg_hooked", False):
             _orig_tg = _main_mod.send_telegram_text
-            _tg_guard_state = {
-                "last_sent": {"BUY": 0.0, "SELL": 0.0},
-                "last_any_dir": "",
-                "last_any_ts": 0.0,
-                "sl_streak": {"BUY": 0, "SELL": 0},
-                "locked_until": {"BUY": 0.0, "SELL": 0.0},
-            }
-
-            def _is_news_pro_signal(txt):
-                return isinstance(txt, str) and "NEWS SIGNAL (BETA)" in txt.upper()
-
-            def _trend_guard_reason(txt):
-                if not isinstance(txt, str):
-                    return ""
-                # Never block News Signal Pro alerts during news windows
-                if _is_news_pro_signal(txt):
-                    return ""
-                up = txt.upper()
-                first_line = up.splitlines()[0] if up.splitlines() else up
-                is_outcome = any(k in up for k in ("TP1 HIT", "TP2 HIT", "TP3 HIT", "SL HIT", "STOP LOSS HIT", "BREAKEVEN", "CLOSED"))
-                if is_outcome:
-                    out_dir = "SELL" if "SELL" in first_line else ("BUY" if "BUY" in first_line else "")
-                    if any(k in up for k in ("SL HIT", "STOP LOSS HIT")) and out_dir:
-                        _tg_guard_state["sl_streak"][out_dir] = _tg_guard_state["sl_streak"].get(out_dir, 0) + 1
-                        if _tg_guard_state["sl_streak"][out_dir] >= 2:
-                            _tg_guard_state["locked_until"][out_dir] = time.time() + 2700
-                    elif any(k in up for k in ("TP1 HIT", "TP2 HIT", "TP3 HIT")) and out_dir:
-                        _tg_guard_state["sl_streak"][out_dir] = 0
-                        _tg_guard_state["locked_until"][out_dir] = 0.0
-                    return ""
-
-                is_entry = ("ENTRY:" in up) and ("SL:" in up)
-                if not is_entry and "LIMIT HIT" not in up:
-                    return ""
-                sig_dir = "SELL" if ("SELL" in first_line or "XAUUSD SELL" in up) else ("BUY" if ("BUY" in first_line or "XAUUSD BUY" in up) else "")
-                if not sig_dir:
-                    return ""
-
-                is_gold = ("XAUUSD" in up or "GOLD" in up or ("BTC" not in up and "ETH" not in up))
-                now_ts = time.time()
-
-                if now_ts < _tg_guard_state["locked_until"].get(sig_dir, 0.0):
-                    return f"{sig_dir} paused (consecutive SLs · 45m cooldown)"
-
-                last_ts = _tg_guard_state["last_sent"].get(sig_dir, 0.0)
-                if last_ts > 0 and (now_ts - last_ts) < 2700:
-                    return f"{sig_dir} cooldown (<45m since last {sig_dir})"
-
-                last_dir = _tg_guard_state.get("last_any_dir", "")
-                last_any = _tg_guard_state.get("last_any_ts", 0.0)
-                if is_gold and last_dir and last_dir != sig_dir and (now_ts - last_any) < 2700:
-                    return f"Direction flip ({last_dir} -> {sig_dir}) blocked for 45m"
-
-                if sig_dir == "SELL" and "H1 BIAS: BULLISH" in up:
-                    return "H1 Bias is Bullish (opposite to SELL)"
-                if sig_dir == "BUY" and "H1 BIAS: BEARISH" in up:
-                    return "H1 Bias is Bearish (opposite to BUY)"
-
-                if is_gold:
-                    ca_dir, ca_why = _get_synced_chart_analyzer_direction(state)
-                    if ca_dir != sig_dir:
-                        return f"Out of sync with Chart Analyzer ({ca_why}; blocked {sig_dir})"
-
-                _tg_guard_state["last_sent"][sig_dir] = now_ts
-                if is_gold:
-                    _tg_guard_state["last_any_dir"] = sig_dir
-                    _tg_guard_state["last_any_ts"] = now_ts
-                return ""
 
             def _filtered_tg(text, *args, **kwargs):
                 if isinstance(text, str) and "<b>NEWS SIGNAL:" in text:
                     return True, None
-                block_why = _trend_guard_reason(text)
-                if block_why:
-                    print(f"[Chart-Sync Guard] Blocked Telegram alert: {block_why}")
-                    return True, None
                 return _orig_tg(text, *args, **kwargs)
+
             _main_mod.send_telegram_text = _filtered_tg
             _main_mod._news_pro_tg_hooked = True
     except Exception:
@@ -275,11 +217,13 @@ def start_news_signal_pro(state, lock, send_telegram_text, refresh_news_if_neede
 def _tick(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbols, symbol_cfgs):
     now_ts = int(time.time())
     with lock:
-        events = list(state.get("news", []))
+        raw_events = list(state.get("news", []))
         all_events = list(state.get("all_news", []))
         xau_px = dict((state.get("symbols", {}).get("XAUUSD") or {}).get("price") or {})
         xau_lat = dict((state.get("symbols", {}).get("XAUUSD") or {}).get("latest") or {})
 
+    # Keep ONLY major high-impact USD news events (NFP, CPI, FOMC, PPI, GDP, PCE, Retail Sales, Claims)
+    events = [ev for ev in raw_events if _is_major_high_impact_usd(ev)]
     if not events:
         return
 
@@ -299,7 +243,7 @@ def _tick(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbol
         with _news_pro_lock:
             rec = _tracked_news.get(key)
 
-        # STAGE 1: 10 minutes before release (0 < delta <= 600) — ALWAYS emits BUY or SELL
+        # STAGE 1: 10 minutes before major high-impact USD news release (0 < delta <= 600)
         if 0 < delta <= 600 and rec is None:
             m15_b = xau_lat.get("htf_bias", 0)
             m5_b = xau_lat.get("m5_bias", 0)
@@ -325,16 +269,11 @@ def _tick(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbol
             except Exception:
                 pass
 
-            # Force a concrete BUY or SELL signal — never WAIT or skip
+            # Strictly emit ONE concrete BUY or SELL signal during major news — never WAIT
             if lean_side not in ("BUY", "SELL"):
-                if m15_b > 0 or m5_b > 0:
-                    lean_side = "BUY"
-                elif m15_b < 0 or m5_b < 0:
-                    lean_side = "SELL"
-                else:
-                    lean_side = _fallback_toggle["next_side"]
-                    _fallback_toggle["next_side"] = "SELL" if lean_side == "BUY" else "BUY"
-                    basket_sum = f"{basket_sum} • Forced {lean_side} (No WAIT)" if basket_sum else f"Forced {lean_side} (No WAIT)"
+                lean_side = _fallback_toggle["next_side"]
+                _fallback_toggle["next_side"] = "SELL" if lean_side == "BUY" else "BUY"
+                basket_sum = f"{basket_sum} • Forced {lean_side} (Major News Only)" if basket_sum else f"Forced {lean_side} (Major News Only)"
 
             atr_now = max(float(xau_lat.get("atr") or 2.5), 2.50)
             factors = 1
@@ -363,10 +302,10 @@ def _tick(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbol
             utc_str = time.strftime("%H:%M", time.gmtime(ts))
             gmt7_str = time.strftime("%H:%M", time.gmtime(ts + 7 * 3600))
             if len(group) == 1:
-                header_title = html.escape(group[0].get("title", "USD News"))
+                header_title = html.escape(group[0].get("title", "USD Major News"))
                 sub_line = f"Release {utc_str} UTC ({gmt7_str} GMT+7) • previous {html.escape(str(group[0].get('previous') or '—'))}"
             else:
-                header_title = f"{html.escape(group[0].get('title', 'USD News'))} (+{len(group) - 1} more)"
+                header_title = f"{html.escape(group[0].get('title', 'USD Major News'))} (+{len(group) - 1} more)"
                 sub_line = f"Release {utc_str} UTC ({gmt7_str} GMT+7) • Basket: {basket_sum}\n" + "\n".join(breakdown)
 
             msg = (
@@ -401,7 +340,10 @@ def _tick(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbol
         elif -180 <= delta <= -15 and rec is not None and rec["stage"] == 1:
             refresh_news_if_needed(force=True)
             with lock:
-                fresh_group = [e for e in state.get("news", []) if e.get("ts") == ts] or group
+                fresh_group = [
+                    e for e in state.get("news", [])
+                    if e.get("ts") == ts and _is_major_high_impact_usd(e)
+                ] or group
 
             act_buys = act_sells = 0
             act_parts = []
