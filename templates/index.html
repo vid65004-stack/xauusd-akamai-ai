@@ -10125,5 +10125,240 @@
   }
 })();
 </script>
+
+<!-- Global Rotating Light Border Animation for Topbar, Welcome Bar, Hero & All Cards -->
+<style>
+  @property --akamai-beam-angle {
+    syntax: "<angle>";
+    initial-value: 0deg;
+    inherits: false;
+  }
+  @keyframes akamaiBeamSpin {
+    0%   { --akamai-beam-angle: 0deg; }
+    100% { --akamai-beam-angle: 360deg; }
+  }
+  .topbar,
+  .akamai-tw-bar,
+  .akamai-hero3d {
+    position: relative;
+  }
+  .topbar::before,
+  .akamai-tw-bar::before,
+  .akamai-hero3d::before,
+  .akamai-card-beam {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1.6px;
+    background: conic-gradient(
+      from var(--akamai-beam-angle),
+      transparent 0deg,
+      transparent 215deg,
+      rgba(56, 189, 248, 0.45) 265deg,
+      #38bdf8 308deg,
+      #f5c451 340deg,
+      transparent 360deg
+    );
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask-composite: exclude;
+    animation: akamaiBeamSpin 4.6s linear infinite;
+    pointer-events: none;
+    z-index: 4;
+  }
+  .topbar::before {
+    animation-duration: 5.2s;
+  }
+  .akamai-tw-bar::before {
+    animation-duration: 4.0s;
+    background: conic-gradient(
+      from var(--akamai-beam-angle),
+      transparent 0deg,
+      transparent 220deg,
+      rgba(245, 196, 81, 0.5) 270deg,
+      #f5c451 312deg,
+      #38bdf8 342deg,
+      transparent 360deg
+    );
+  }
+  .akamai-hero3d::before {
+    padding: 1.8px;
+    animation-duration: 4.4s;
+    background: conic-gradient(
+      from var(--akamai-beam-angle),
+      transparent 0deg,
+      transparent 205deg,
+      rgba(56, 189, 248, 0.55) 260deg,
+      #38bdf8 305deg,
+      #fde68a 340deg,
+      transparent 360deg
+    );
+  }
+</style>
+<script>
+(() => {
+  function attachCardBeams() {
+    document.querySelectorAll(".card").forEach((card) => {
+      if (card.querySelector(":scope > .akamai-card-beam")) return;
+      const cs = window.getComputedStyle(card);
+      if (cs.position === "static") card.style.position = "relative";
+      const beam = document.createElement("span");
+      beam.className = "akamai-card-beam";
+      beam.setAttribute("aria-hidden", "true");
+      card.appendChild(beam);
+    });
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", attachCardBeams);
+  } else {
+    attachCardBeams();
+  }
+})();
+</script>
+
+<!-- 2-Second Rainbow Particle Spiral Loading Animation -->
+<style>
+  #akamaiParticleSplash {
+    position: fixed;
+    inset: 0;
+    z-index: 999999;
+    background: radial-gradient(circle at 50% 45%, #090e1a 0%, #03050a 100%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    transition: opacity 0.4s ease, visibility 0.4s ease;
+  }
+  #akamaiParticleSplash.hide {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  #akamaiParticleCanvas {
+    width: 240px;
+    height: 240px;
+    display: block;
+  }
+  .akamai-splash-lbl {
+    font-size: 0.78rem;
+    font-weight: 800;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: #e2e8f0;
+    text-shadow: 0 0 14px rgba(56, 189, 248, 0.45);
+    opacity: 0.9;
+  }
+</style>
+<div id="akamaiParticleSplash" aria-hidden="true">
+  <canvas id="akamaiParticleCanvas"></canvas>
+  <div class="akamai-splash-lbl">AKAMAI AI SIGNAL</div>
+</div>
+<script>
+(() => {
+  const splash = document.getElementById("akamaiParticleSplash");
+  const canvas = document.getElementById("akamaiParticleCanvas");
+  if (!splash || !canvas) return;
+
+  const ctx = canvas.getContext("2d");
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const size = 240;
+  canvas.width = size * dpr;
+  canvas.height = size * dpr;
+  ctx.scale(dpr, dpr);
+
+  const cx = size / 2;
+  const cy = size / 2;
+  const minDim = size * 0.46;
+  const particles = [];
+  let tick = 0;
+  let globalAngle = 0;
+  let running = true;
+  let rafId = null;
+
+  class Particle {
+    constructor(opt) {
+      this.x = opt.x;
+      this.y = opt.y;
+      this.angle = opt.angle;
+      this.speed = opt.speed;
+      this.accel = opt.accel;
+      this.radius = 2.1 + Math.random() * 1.4;
+      this.hue = (tick * 3.2) % 360;
+      this.life = 1;
+      this.decay = 0.018 + Math.random() * 0.01;
+    }
+    step(i) {
+      this.speed += this.accel;
+      this.x += Math.cos(this.angle) * this.speed;
+      this.y += Math.sin(this.angle) * this.speed;
+      this.life -= this.decay;
+      this.hue = (this.hue + 1.2) % 360;
+      if (this.life <= 0) {
+        particles.splice(i, 1);
+      }
+    }
+    draw() {
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, this.radius * Math.max(0.25, this.life), 0, Math.PI * 2);
+      ctx.fillStyle = `hsla(${this.hue}, 100%, 62%, ${Math.max(0, this.life * 0.9)})`;
+      ctx.shadowColor = `hsl(${this.hue}, 100%, 60%)`;
+      ctx.shadowBlur = 10;
+      ctx.fill();
+    }
+  }
+
+  function step() {
+    for (let k = 0; k < 2; k++) {
+      particles.push(new Particle({
+        x: cx + Math.cos(tick / 14) * (minDim / 2),
+        y: cy + Math.sin(tick / 14) * (minDim / 2),
+        angle: globalAngle,
+        speed: 0,
+        accel: 0.024
+      }));
+      tick += 1;
+      globalAngle += Math.PI / 3;
+    }
+    for (let i = particles.length - 1; i >= 0; i--) {
+      particles[i].step(i);
+    }
+  }
+
+  function loop() {
+    if (!running) return;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "rgba(3, 5, 10, 0.22)";
+    ctx.fillRect(0, 0, size, size);
+
+    step();
+
+    ctx.globalCompositeOperation = "lighter";
+    for (let i = 0; i < particles.length; i++) {
+      particles[i].draw();
+    }
+    rafId = requestAnimationFrame(loop);
+  }
+
+  loop();
+
+  function closeSplash() {
+    if (!running) return;
+    splash.classList.add("hide");
+    setTimeout(() => {
+      running = false;
+      if (rafId) cancelAnimationFrame(rafId);
+      splash.remove();
+    }, 420);
+  }
+
+  // Run for exactly 2 seconds (2000ms)
+  setTimeout(closeSplash, 2000);
+  splash.addEventListener("click", closeSplash);
+})();
+</script>
 </body>
 </html>
