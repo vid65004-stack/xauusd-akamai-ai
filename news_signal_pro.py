@@ -2,9 +2,8 @@
 Standalone Tier-1 High-Impact USD News Signal Module for XAUUSD Signal Desk.
 Isolated from Chart Analyzer: does NOT block or guard general/chart signals,
 and does NOT depend on Chart Analyzer direction.
-Filters strictly for major high-impact USD news events (NFP, CPI, FOMC/Fed,
-PPI, GDP, PCE, Retail Sales, Jobless/Unemployment) and emits ONE signal
-(BUY or SELL, never WAIT) 10 minutes before release.
+Filters strictly for major high-impact USD news events impacting Gold (XAUUSD)
+and emits ONE signal (BUY or SELL, never WAIT) 10 minutes before release.
 """
 import html
 import json
@@ -26,34 +25,54 @@ _STATE_FILE = os.path.join(_BASE_DIR, "news_signal_pro_state.json")
 _news_pro_lock = threading.Lock()
 _fallback_toggle = {"next_side": "BUY"}
 
-# Major high-impact USD news keywords (NFP, CPI, FOMC/Fed, PPI, GDP, PCE, Retail Sales, Claims)
+# Major high-impact USD news keywords impacting XAUUSD (Gold)
 _MAJOR_USD_KEYWORDS = (
+    # Employment & Labor
     "non-farm",
     "nonfarm",
     "nfp",
     "payroll",
+    "unemployment rate",
+    "jobless claims",
+    "initial claims",
+    "jolts",
+    "adp employment",
+    "adp nonfarm",
+    # Inflation & Fed / Rates / Yields
+    "core cpi",
     "cpi",
     "consumer price",
+    "core pce",
+    "pce",
+    "personal spending",
+    "personal income",
     "fomc",
     "fed interest",
     "fed rate",
     "federal reserve",
     "interest rate decision",
     "powell",
+    "treasury",
+    "bond auction",
+    # Growth, Producer Inflation, Consumption & PMI
     "ppi",
     "producer price",
     "gdp",
     "gross domestic product",
-    "pce",
     "retail sales",
-    "unemployment rate",
-    "jobless claims",
-    "initial claims",
+    "ism manufacturing",
+    "ism services",
+    "ism non-manufacturing",
+    "pmi",
+    "durable goods",
+    "industrial production",
+    "consumer confidence",
+    "michigan consumer sentiment",
 )
 
 
 def _is_major_high_impact_usd(ev):
-    """Return True only if the event is a major high-impact USD release (NFP, CPI, FOMC, etc.)."""
+    """Return True only if the event is a major high-impact USD release impacting Gold."""
     if not isinstance(ev, dict):
         return False
 
@@ -69,9 +88,9 @@ def _is_major_high_impact_usd(ev):
     if not title:
         return False
 
-    # Match whole tokens like "cpi", "ppi", "gdp", "pce", "nfp", or phrase substrings
+    token_keywords = {"cpi", "ppi", "gdp", "pce", "nfp", "pmi", "jolts"}
     for kw in _MAJOR_USD_KEYWORDS:
-        if kw in ("cpi", "ppi", "gdp", "pce", "nfp"):
+        if kw in token_keywords:
             if re.search(rf"(?<![a-z0-9]){re.escape(kw)}(?![a-z0-9])", title):
                 return True
         else:
@@ -185,8 +204,6 @@ def _group_lean(group, all_events=None):
 
 
 def start_news_signal_pro(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbols, symbol_cfgs):
-    # Only suppress legacy raw "<b>NEWS SIGNAL:" lines so News Signal Pro does not duplicate;
-    # leave Chart Analyzer and general signals completely untouched and independent.
     try:
         import sys
         _main_mod = sys.modules.get("__main__")
@@ -222,7 +239,6 @@ def _tick(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbol
         xau_px = dict((state.get("symbols", {}).get("XAUUSD") or {}).get("price") or {})
         xau_lat = dict((state.get("symbols", {}).get("XAUUSD") or {}).get("latest") or {})
 
-    # Keep ONLY major high-impact USD news events (NFP, CPI, FOMC, PPI, GDP, PCE, Retail Sales, Claims)
     events = [ev for ev in raw_events if _is_major_high_impact_usd(ev)]
     if not events:
         return
