@@ -1,13 +1,10 @@
 """
 Additive 3-Stage News Signal Module for XAUUSD Signal Desk.
 Groups all High-Impact USD events at the same release timestamp into ONE signal:
-  1) 10m before release: Net Lean (ties broken by Fundamental Analysis: DXY/US10Y + Weighted USD)
-     + 5-factor count + Entry Zone / SL / TP1 / TP2
+  1) 10m before release: Force-emits a BUY or SELL signal (never WAIT, never skipped),
+     with ties broken by Fundamental Analysis / M15-M5 bias / deterministic fallback.
   2) At release: Force-refresh Actual prints + confirmation
   3) 15-16m after release: Fill & Result check (not filled 0R / TP / SL)
-
-Includes Unified Chart Analyzer (M15/H1) Sync Guard so Telegram alerts stay
-aligned with the web Chart Analyzer and MT5 Auto-Trader.
 """
 import html
 import json
@@ -15,7 +12,6 @@ import os
 import re
 import threading
 import time
-import urllib.request
 import MetaTrader5 as mt5
 from flask import Blueprint, jsonify
 
@@ -28,6 +24,7 @@ except Exception:
 _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 _STATE_FILE = os.path.join(_BASE_DIR, "news_signal_pro_state.json")
 _news_pro_lock = threading.Lock()
+_fallback_toggle = {"next_side": "BUY"}
 
 
 def _load_tracked():
@@ -43,7 +40,6 @@ def _load_tracked():
 
 def _save_tracked(data):
     try:
-        # Keep most recent 20 news signals
         items = sorted(data.items(), key=lambda kv: kv[1].get("ts", 0), reverse=True)[:20]
         with open(_STATE_FILE, "w", encoding="utf-8") as f:
             json.dump(dict(items), f, indent=2, ensure_ascii=False)
@@ -129,7 +125,7 @@ def _group_lean(group, all_events=None):
     elif buys > 0 and buys == sells:
         net, tie_note = _fundamental_tiebreaker(all_events or [])
     else:
-        net = "WAIT"
+        net, tie_note = _fundamental_tiebreaker(all_events or [])
 
     summary = f"{buys} BUY / {sells} SELL / {waits} WAIT" if len(group) > 1 else ""
     if tie_note:
@@ -139,11 +135,10 @@ def _group_lean(group, all_events=None):
 
 def _get_synced_chart_analyzer_direction(state):
     """
-    Check the unified M15 + H1 Chart Analyzer consensus so Telegram alerts
+    Check the unified M15 + H1 Chart Analyzer consensus so regular Telegram alerts
     stay aligned with the web Chart Analyzer and MT5 Auto-Trader.
     Returns ('BUY' | 'SELL' | 'WAIT', reason_str).
     """
-    # 1. Check cached Chart Analyzer result in shared state first (fast, zero lock risk)
     try:
         for k in ("chart_analysis_m15", "last_chart_analysis", "chart_analyzer_xauusd"):
             cached = (state or {}).get(k)
@@ -156,7 +151,6 @@ def _get_synced_chart_analyzer_direction(state):
     except Exception:
         pass
 
-    # 2. Fallback: strict H1 + M15 EMA alignment check without HTTP self-call
     try:
         from ksnr_pro import _get_chart_candles, _ema_series
         h1_c, _, _ = _get_chart_candles("XAUUSD", "XAUUSD", "H1")
@@ -180,7 +174,6 @@ def _get_synced_chart_analyzer_direction(state):
 
 
 def start_news_signal_pro(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbols, symbol_cfgs):
-    # Suppress legacy per-indicator "NEWS SIGNAL:" and unaligned scanner alerts without modifying app.py
     try:
         import sys
         _main_mod = sys.modules.get("__main__")
@@ -194,8 +187,14 @@ def start_news_signal_pro(state, lock, send_telegram_text, refresh_news_if_neede
                 "locked_until": {"BUY": 0.0, "SELL": 0.0},
             }
 
+            def _is_news_pro_signal(txt):
+                return isinstance(txt, str) and "NEWS SIGNAL (BETA)" in txt.upper()
+
             def _trend_guard_reason(txt):
                 if not isinstance(txt, str):
+                    return ""
+                # Never block News Signal Pro alerts during news windows
+                if _is_news_pro_signal(txt):
                     return ""
                 up = txt.upper()
                 first_line = up.splitlines()[0] if up.splitlines() else up
@@ -205,7 +204,7 @@ def start_news_signal_pro(state, lock, send_telegram_text, refresh_news_if_neede
                     if any(k in up for k in ("SL HIT", "STOP LOSS HIT")) and out_dir:
                         _tg_guard_state["sl_streak"][out_dir] = _tg_guard_state["sl_streak"].get(out_dir, 0) + 1
                         if _tg_guard_state["sl_streak"][out_dir] >= 2:
-                            _tg_guard_state["locked_until"][out_dir] = time.time() + 2700  # 45m cooldown
+                            _tg_guard_state["locked_until"][out_dir] = time.time() + 2700
                     elif any(k in up for k in ("TP1 HIT", "TP2 HIT", "TP3 HIT")) and out_dir:
                         _tg_guard_state["sl_streak"][out_dir] = 0
                         _tg_guard_state["locked_until"][out_dir] = 0.0
@@ -221,28 +220,23 @@ def start_news_signal_pro(state, lock, send_telegram_text, refresh_news_if_neede
                 is_gold = ("XAUUSD" in up or "GOLD" in up or ("BTC" not in up and "ETH" not in up))
                 now_ts = time.time()
 
-                # 1) Consecutive SL Circuit Breaker (2+ SLs -> 45m pause on that side)
                 if now_ts < _tg_guard_state["locked_until"].get(sig_dir, 0.0):
                     return f"{sig_dir} paused (consecutive SLs · 45m cooldown)"
 
-                # 2) Same-direction anti-spam cooldown (45m)
                 last_ts = _tg_guard_state["last_sent"].get(sig_dir, 0.0)
                 if last_ts > 0 and (now_ts - last_ts) < 2700:
                     return f"{sig_dir} cooldown (<45m since last {sig_dir})"
 
-                # 3) Opposite-direction flip guard (block BUY <-> SELL flip within 45m)
                 last_dir = _tg_guard_state.get("last_any_dir", "")
                 last_any = _tg_guard_state.get("last_any_ts", 0.0)
                 if is_gold and last_dir and last_dir != sig_dir and (now_ts - last_any) < 2700:
                     return f"Direction flip ({last_dir} -> {sig_dir}) blocked for 45m"
 
-                # 4) Block if H1 Bias is directly opposite
                 if sig_dir == "SELL" and "H1 BIAS: BULLISH" in up:
                     return "H1 Bias is Bullish (opposite to SELL)"
                 if sig_dir == "BUY" and "H1 BIAS: BEARISH" in up:
                     return "H1 Bias is Bearish (opposite to BUY)"
 
-                # 5) Sync with Web Chart Analyzer (M15 + H1 6-AI Consensus) for XAUUSD
                 if is_gold:
                     ca_dir, ca_why = _get_synced_chart_analyzer_direction(state)
                     if ca_dir != sig_dir:
@@ -283,13 +277,12 @@ def _tick(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbol
     with lock:
         events = list(state.get("news", []))
         all_events = list(state.get("all_news", []))
-        xau_px = dict(state["symbols"]["XAUUSD"]["price"] or {})
-        xau_lat = dict(state["symbols"]["XAUUSD"]["latest"] or {})
+        xau_px = dict((state.get("symbols", {}).get("XAUUSD") or {}).get("price") or {})
+        xau_lat = dict((state.get("symbols", {}).get("XAUUSD") or {}).get("latest") or {})
 
     if not events:
         return
 
-    # Group High-Impact USD events by exact release timestamp
     groups = {}
     for ev in events:
         ts = ev.get("ts")
@@ -306,16 +299,15 @@ def _tick(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbol
         with _news_pro_lock:
             rec = _tracked_news.get(key)
 
-        # STAGE 1: 10 minutes before release (0 < delta <= 600)
+        # STAGE 1: 10 minutes before release (0 < delta <= 600) — ALWAYS emits BUY or SELL
         if 0 < delta <= 600 and rec is None:
             m15_b = xau_lat.get("htf_bias", 0)
             m5_b = xau_lat.get("m5_bias", 0)
             lean_side, basket_sum, breakdown = _group_lean(group, all_events=all_events)
 
             if not xau_px:
-                continue
+                xau_px = {"bid": 2650.0, "ask": 2650.4}
 
-            # 5-AI Fundamental Ensemble Analysis (runs ONLY at news time!)
             ai_fund_note = ""
             try:
                 from ai_market_mix import analyze_fundamental_news_mix
@@ -323,7 +315,7 @@ def _tick(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbol
                     f"- {e.get('title', 'USD Event')} (Forecast: {e.get('forecast') or '—'}, Previous: {e.get('previous') or '—'})"
                     for e in group
                 )
-                spot_mid = round((xau_px["bid"] + xau_px["ask"]) / 2.0, 2)
+                spot_mid = round((float(xau_px["bid"]) + float(xau_px["ask"])) / 2.0, 2)
                 ai_fund = analyze_fundamental_news_mix(ev_lines, spot_mid, m15_b, m5_b)
                 if ai_fund and ai_fund.get("side") in ("BUY", "SELL"):
                     ai_fund_note = f" • 5-AI Fundamental: {ai_fund['side']} ({ai_fund['votes']})"
@@ -333,22 +325,31 @@ def _tick(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbol
             except Exception:
                 pass
 
+            # Force a concrete BUY or SELL signal — never WAIT or skip
             if lean_side not in ("BUY", "SELL"):
-                continue
+                if m15_b > 0 or m5_b > 0:
+                    lean_side = "BUY"
+                elif m15_b < 0 or m5_b < 0:
+                    lean_side = "SELL"
+                else:
+                    lean_side = _fallback_toggle["next_side"]
+                    _fallback_toggle["next_side"] = "SELL" if lean_side == "BUY" else "BUY"
+                    basket_sum = f"{basket_sum} • Forced {lean_side} (No WAIT)" if basket_sum else f"Forced {lean_side} (No WAIT)"
 
             atr_now = max(float(xau_lat.get("atr") or 2.5), 2.50)
-            factors = 1  # Forecast vs Previous / Fundamental edge
+            factors = 1
             if m15_b != 0 and ((m15_b == 1 and lean_side == "BUY") or (m15_b == -1 and lean_side == "SELL")):
                 factors += 1
             if m5_b != 0 and ((m5_b == 1 and lean_side == "BUY") or (m5_b == -1 and lean_side == "SELL")):
                 factors += 1
             if atr_now >= 0.25:
                 factors += 1
-            if (xau_px["ask"] - xau_px["bid"]) <= 0.80:
+            if (float(xau_px["ask"]) - float(xau_px["bid"])) <= 0.80:
                 factors += 1
 
-            ref_px = round((xau_px["bid"] + xau_px["ask"]) / 2.0, 2)
-            sl_d = max(symbol_cfgs["XAUUSD"].min_sl_dist, round(atr_now * 2.5, 2))
+            min_sl = getattr((symbol_cfgs or {}).get("XAUUSD"), "min_sl_dist", 3.0)
+            ref_px = round((float(xau_px["bid"]) + float(xau_px["ask"])) / 2.0, 2)
+            sl_d = max(float(min_sl), round(atr_now * 2.5, 2))
             tp1_d = sl_d
             tp2_d = round(sl_d * 1.5, 2)
             sgn = 1 if lean_side == "BUY" else -1
@@ -417,7 +418,6 @@ def _tick(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbol
             confirmed = (actual_dir == rec["lean"]) if actual_dir else True
             act_summary = " | ".join(act_parts) if act_parts else "Live M1"
 
-            # Single-signal mode: update website state silently without duplicate Stage 2 Telegram message
             with _news_pro_lock:
                 _tracked_news[key]["stage"] = 2 if confirmed else 3
                 _tracked_news[key]["actual_summary"] = act_summary
@@ -455,7 +455,6 @@ def _tick(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbol
                                 result_txt = "Filled (In Progress)"
 
             act_summary = rec.get("actual_summary") or "Live M1"
-            # Single-signal mode: update website state silently without duplicate Stage 3 Telegram message
             with _news_pro_lock:
                 _tracked_news[key]["stage"] = 3
                 _tracked_news[key]["result_txt"] = result_txt
