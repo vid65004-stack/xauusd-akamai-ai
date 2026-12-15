@@ -2939,6 +2939,78 @@
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 10px 30px rgba(0, 0, 0, 0.35);
       transition: border-color 0.22s ease, box-shadow 0.22s ease, transform 0.18s ease;
     }
+    @property --p4-angle {
+      syntax: "<angle>";
+      initial-value: 0deg;
+      inherits: false;
+    }
+    @keyframes p4BeamSpin {
+      0%   { --p4-angle: 0deg; }
+      100% { --p4-angle: 360deg; }
+    }
+    .p4-card::before {
+      content: "";
+      position: absolute;
+      inset: -1.5px;
+      border-radius: 19px;
+      padding: 1.8px;
+      background: conic-gradient(
+        from var(--p4-angle),
+        transparent 0deg,
+        transparent 230deg,
+        rgba(56, 189, 248, 0.35) 275deg,
+        #38bdf8 315deg,
+        #e2e8f0 340deg,
+        transparent 360deg
+      );
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      mask-composite: exclude;
+      animation: p4BeamSpin 4.2s linear infinite;
+      pointer-events: none;
+      z-index: 1;
+    }
+    .p4-card[data-idx="1"]::before {
+      background: conic-gradient(
+        from var(--p4-angle),
+        transparent 0deg,
+        transparent 225deg,
+        rgba(56, 189, 248, 0.4) 270deg,
+        #38bdf8 310deg,
+        #a5b4fc 340deg,
+        transparent 360deg
+      );
+      animation-duration: 3.8s;
+    }
+    .p4-card[data-idx="2"]::before,
+    .p4-card.is-popular::before,
+    .p4-card.active-tier::before {
+      background: conic-gradient(
+        from var(--p4-angle),
+        transparent 0deg,
+        transparent 210deg,
+        rgba(245, 196, 81, 0.45) 265deg,
+        #f5c451 310deg,
+        #fef08a 340deg,
+        transparent 360deg
+      );
+      animation-duration: 3.4s;
+    }
+    .p4-card[data-idx="3"]::before {
+      background: conic-gradient(
+        from var(--p4-angle),
+        transparent 0deg,
+        transparent 215deg,
+        rgba(16, 185, 129, 0.45) 265deg,
+        #34d399 310deg,
+        #f5c451 342deg,
+        transparent 360deg
+      );
+      animation-duration: 3.8s;
+    }
+    .p4-card > * { position: relative; z-index: 2; }
+    .p4-pop-badge { z-index: 3 !important; }
     .p4-card:hover {
       border-color: rgba(245, 196, 81, 0.45);
       transform: translateY(-3px);
@@ -6586,51 +6658,6 @@
       </table>
     `;
 
-    pricingCard.appendChild(grid);
-
-    const payBox = document.createElement("div");
-    payBox.className = "p4-pay-box";
-    payBox.innerHTML = `
-      <div style="margin-bottom:6px;color:var(--text);font-weight:600;">
-        Pay with &nbsp;•&nbsp; <span style="color:#ef4444;font-weight:800;">KHQR — ACLEDA &amp; All Banks</span> &nbsp;•&nbsp; <span style="color:var(--green);font-weight:700;">USDT, BTC &amp; 50+ coins</span>
-      </div>
-      <div>Each payment buys one month or one year — no auto-renewal. Trading involves risk. Not financial advice.</div>
-      <div style="margin-top:8px;">
-        <a href="${TG_LINK}" target="_blank" rel="noopener noreferrer" style="color:var(--gold);font-weight:700;text-decoration:none;">
-          Contact AKAMAI AI SIGNAL on Telegram →
-        </a>
-      </div>
-    `;
-    pricingCard.appendChild(payBox);
-
-    const cmpBtn = document.createElement("button");
-    cmpBtn.type = "button";
-    cmpBtn.className = "p4-compare-btn";
-    cmpBtn.textContent = "Compare all features ▾";
-
-    const cmpTbl = document.createElement("div");
-    cmpTbl.className = "p4-compare-table";
-    cmpTbl.innerHTML = `
-      <table>
-        <thead>
-          <tr><th>Feature</th><th>Free ($0)</th><th>Pro ($10)</th><th>VIP ($20)</th><th>Premium ($50)</th></tr>
-        </thead>
-        <tbody>
-          <tr><td>Live MT5 Price &amp; Trend Guard Telegram (3-SL 30m Breaker)</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
-          <tr><td>12-Pair Live Charts (M1–D1) &amp; Lot Size Calculator</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
-          <tr><td>Live Market News (Khmer) &amp; Auto-Void (&gt;6h) Clean Win Rate</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
-          <tr><td>Telegram Community Group (Free)</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
-          <tr><td>⚡ 5-AI Free Mix (Gemini · DeepSeek · Qwen · Llama) &amp; 📸 Vision</td><td>—</td><td>✓</td><td>✓</td><td>✓</td></tr>
-          <tr><td>12-Pair Zoqira-Style Pullback LIMIT Analyzer (R:R 1:1.05–1.88)</td><td>—</td><td>✓</td><td>✓</td><td>✓</td></tr>
-          <tr><td>Daily Signal Log CSV Export</td><td>—</td><td>✓</td><td>✓</td><td>✓</td></tr>
-          <tr><td>👑 K-SNR Auto Signal (VIP A+ Sniper Only · H1+MTF)</td><td>—</td><td>—</td><td>✓</td><td>✓</td></tr>
-          <tr><td>Killzone + Asia Sweep, M15 FVG/OB &amp; DXY Inverse Bias</td><td>—</td><td>—</td><td>✓</td><td>✓</td></tr>
-          <tr><td>AI Self-Correction Learning &amp; Market Chat (Khmer)</td><td>—</td><td>—</td><td>✓</td><td>Unlimited</td></tr>
-          <tr><td>3-Stage USD News, Gemini Macro Brief &amp; 1-on-1 Setup Support</td><td>—</td><td>—</td><td>—</td><td>✓</td></tr>
-        </tbody>
-      </table>
-    `;
-
     cmpBtn.addEventListener("click", () => {
       const open = cmpTbl.style.display === "block";
       cmpTbl.style.display = open ? "none" : "block";
@@ -9926,5 +9953,177 @@
 <footer style="max-width:1280px;margin:28px auto 24px;padding:14px 18px;border-top:1px solid rgba(148,163,184,0.16);text-align:center;color:#94a3b8;font-size:0.78rem;line-height:1.55;">
   <strong style="color:#cbd5e1;">AKAMAI AI SIGNAL</strong> • Every signal is live-tracked for educational and market analysis purposes only. Trading involves risk and losses can exceed deposits. <strong>Not financial advice.</strong>
 </footer>
+
+<!-- Global Luxury Click & Action Loading Animation -->
+<style>
+  #akamaiTopLoader {
+    position: fixed;
+    top: 0;
+    left: 0;
+    height: 3px;
+    width: 0%;
+    z-index: 99999;
+    pointer-events: none;
+    background: linear-gradient(90deg, #f5c451, #fde68a, #38bdf8, #34d399);
+    background-size: 200% 100%;
+    box-shadow: 0 0 12px rgba(245, 196, 81, 0.85), 0 0 24px rgba(56, 189, 248, 0.45);
+    opacity: 0;
+    transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+    animation: akamaiLoaderShimmer 1.2s linear infinite;
+  }
+  @keyframes akamaiLoaderShimmer {
+    0%   { background-position: 0% 50%; }
+    100% { background-position: 200% 50%; }
+  }
+  #akamaiActionPill {
+    position: fixed;
+    bottom: 22px;
+    right: 22px;
+    z-index: 99998;
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    padding: 9px 15px;
+    border-radius: 999px;
+    background: rgba(7, 11, 20, 0.92);
+    border: 1px solid rgba(245, 196, 81, 0.45);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), 0 0 18px rgba(245, 196, 81, 0.16);
+    backdrop-filter: blur(10px);
+    color: #f8fafc;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+    transition: opacity 0.2s ease, transform 0.2s ease;
+  }
+  #akamaiActionPill.show {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  .akamai-spin-ring {
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    border: 2px solid rgba(245, 196, 81, 0.22);
+    border-top-color: #f5c451;
+    border-right-color: #38bdf8;
+    animation: akamaiSpin 0.65s linear infinite;
+    flex-shrink: 0;
+  }
+  @keyframes akamaiSpin {
+    to { transform: rotate(360deg); }
+  }
+  .akamai-tap-ripple {
+    position: fixed;
+    width: 16px;
+    height: 16px;
+    margin-left: -8px;
+    margin-top: -8px;
+    border-radius: 50%;
+    border: 2px solid rgba(245, 196, 81, 0.85);
+    background: radial-gradient(circle, rgba(245, 196, 81, 0.35) 0%, transparent 70%);
+    pointer-events: none;
+    z-index: 99997;
+    animation: akamaiTapRipple 0.48s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+  @keyframes akamaiTapRipple {
+    0%   { transform: scale(0.4); opacity: 0.95; }
+    100% { transform: scale(3.2); opacity: 0; }
+  }
+</style>
+<div id="akamaiTopLoader" aria-hidden="true"></div>
+<div id="akamaiActionPill" aria-hidden="true">
+  <span class="akamai-spin-ring"></span>
+  <span>AKAMAI AI Loading...</span>
+</div>
+<script>
+(() => {
+  if (window.__akamaiGlobalLoaderInit) return;
+  window.__akamaiGlobalLoaderInit = true;
+
+  const bar = document.getElementById("akamaiTopLoader");
+  const pill = document.getElementById("akamaiActionPill");
+  if (!bar || !pill) return;
+
+  let activeFetches = 0;
+  let lastClickAt = 0;
+  let clickFlashTimer = null;
+  let hideBarTimer = null;
+  let pillDelayTimer = null;
+
+  function startBar(targetPct) {
+    clearTimeout(hideBarTimer);
+    bar.style.opacity = "1";
+    bar.style.width = targetPct + "%";
+  }
+
+  function finishBar() {
+    clearTimeout(pillDelayTimer);
+    pill.classList.remove("show");
+    bar.style.width = "100%";
+    clearTimeout(hideBarTimer);
+    hideBarTimer = setTimeout(() => {
+      bar.style.opacity = "0";
+      setTimeout(() => {
+        if (activeFetches === 0) bar.style.width = "0%";
+      }, 240);
+    }, 180);
+  }
+
+  function spawnRipple(x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || (x === 0 && y === 0)) return;
+    const r = document.createElement("span");
+    r.className = "akamai-tap-ripple";
+    r.style.left = x + "px";
+    r.style.top = y + "px";
+    document.body.appendChild(r);
+    setTimeout(() => r.remove(), 520);
+  }
+
+  document.addEventListener("click", (e) => {
+    const target = e.target && e.target.closest
+      ? e.target.closest("button, a, [role='button'], .nav-tab, .p4-card, .p4-cta, .card-tab, input[type='submit']")
+      : null;
+    if (!target) return;
+
+    lastClickAt = Date.now();
+    spawnRipple(e.clientX, e.clientY);
+    startBar(72);
+
+    clearTimeout(clickFlashTimer);
+    clickFlashTimer = setTimeout(() => {
+      if (activeFetches === 0) finishBar();
+    }, 260);
+  }, true);
+
+  const origFetch = window.fetch;
+  if (typeof origFetch === "function") {
+    window.fetch = function(...args) {
+      const isUserTriggered = (Date.now() - lastClickAt) < 900;
+      if (!isUserTriggered) {
+        return origFetch.apply(this, args);
+      }
+
+      activeFetches += 1;
+      clearTimeout(clickFlashTimer);
+      startBar(82);
+
+      if (activeFetches === 1) {
+        clearTimeout(pillDelayTimer);
+        pillDelayTimer = setTimeout(() => {
+          if (activeFetches > 0) pill.classList.add("show");
+        }, 260);
+      }
+
+      return origFetch.apply(this, args).finally(() => {
+        activeFetches = Math.max(0, activeFetches - 1);
+        if (activeFetches === 0) finishBar();
+      });
+    };
+  }
+})();
+</script>
 </body>
 </html>
