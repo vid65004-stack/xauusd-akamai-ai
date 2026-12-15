@@ -541,6 +541,13 @@ except Exception:
     evaluate_chart_setup = None
 
 
+def _pick_first_present(data: dict, keys: tuple, fallback=None):
+    for k in keys:
+        if k in data and data[k] is not None:
+            return data[k]
+    return fallback
+
+
 def apply_chart_filter_to_signal(signal_data: dict, current_price: float, range_low: float = None, range_high: float = None, votes_for_side: int = 4, total_votes: int = 6, atr: float = 1.5, min_rr: float = 1.5, min_score: int = 3) -> tuple[bool, dict]:
     """
     Append-only helper for signal_engine.py ONLY.
@@ -551,14 +558,18 @@ def apply_chart_filter_to_signal(signal_data: dict, current_price: float, range_
     if evaluate_chart_setup is None:
         return True, {"reason": "addon_not_loaded"}
 
-    side = str(signal_data.get("side") or signal_data.get("direction") or "").strip().upper()
+    raw_side = _pick_first_present(signal_data, ("side", "direction"), "")
+    side = str(raw_side).strip().upper()
     if side not in ("BUY", "SELL"):
         return True, {"reason": "non_directional_side"}
 
     try:
-        entry = float(signal_data.get("entry") or signal_data.get("entry_price") or current_price or 0.0)
-        sl = float(signal_data.get("sl") or signal_data.get("stop_loss") or 0.0)
-        tp = float(signal_data.get("tp1") or signal_data.get("tp") or signal_data.get("take_profit") or 0.0)
+        raw_entry = _pick_first_present(signal_data, ("entry", "entry_price"), current_price)
+        raw_sl = _pick_first_present(signal_data, ("sl", "stop_loss"), 0.0)
+        raw_tp = _pick_first_present(signal_data, ("tp1", "tp", "take_profit"), 0.0)
+        entry = float(raw_entry if raw_entry is not None else 0.0)
+        sl = float(raw_sl if raw_sl is not None else 0.0)
+        tp = float(raw_tp if raw_tp is not None else 0.0)
     except Exception:
         return True, {"reason": "invalid_price_fields"}
 
@@ -567,14 +578,16 @@ def apply_chart_filter_to_signal(signal_data: dict, current_price: float, range_
 
     r_low = range_low if range_low is not None else min(entry, sl, tp)
     r_high = range_high if range_high is not None else max(entry, sl, tp)
-    pullback_tol = max(1.5, float(atr or 1.5) * 0.6)
+    atr_safe = float(atr) if atr is not None else 1.5
+    pullback_tol = max(1.5, atr_safe * 0.6)
+    cur_px = float(current_price) if current_price is not None else entry
 
     res = evaluate_chart_setup(
         side=side,
         entry=entry,
         sl=sl,
         tp=tp,
-        current_price=float(current_price or entry),
+        current_price=cur_px,
         range_low=r_low,
         range_high=r_high,
         votes_for_side=votes_for_side,
