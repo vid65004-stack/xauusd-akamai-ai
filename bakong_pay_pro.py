@@ -250,7 +250,7 @@ def create_bakong_pay_blueprint():
         if order.get("status") == "paid_verified":
             users = auth_pro._load_users()
             u = users.get(email, {})
-            tok = auth_pro._make_token(email, u.get("name", email), u.get("role", "user"), 30 * 86400)
+            tok = auth_pro._sign_token(email, u.get("name", email), u.get("role", "user"), int(time.time()) + 30 * 86400, approved=True, plan=plan)
             resp = make_response(jsonify({"ok": True, "status": "PAID", "approved": True, "plan": plan, "ref": order.get("ref")}))
             resp.set_cookie("akamai_session", tok, max_age=30 * 86400, httponly=True, samesite="Lax")
             return resp
@@ -278,7 +278,7 @@ def create_bakong_pay_blueprint():
             urole = (u or {}).get("role", "user")
             _notify_founder_paid_async(email, uname, plan, order.get("billing", "monthly"), order.get("amount", ""), order.get("ref", ""))
 
-            tok = auth_pro._make_token(email, uname, urole, 30 * 86400)
+            tok = auth_pro._sign_token(email, uname, urole, int(time.time()) + 30 * 86400, approved=True, plan=plan)
             resp = make_response(jsonify({
                 "ok": True,
                 "status": "PAID",
