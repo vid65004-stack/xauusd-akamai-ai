@@ -4242,7 +4242,7 @@
           <div class="plan-card featured">
             <div>
               <div style="font-weight:700;color:var(--gold);">PRO TELEGRAM</div>
-              <div class="plan-price">$12 <span style="font-size:0.85rem;color:var(--muted);">/ month</span></div>
+              <div class="plan-price">$10 <span style="font-size:0.85rem;color:var(--muted);">/ month</span></div>
               <ul class="plan-list">
                 <li>✓ Everything in Starter</li>
                 <li>✓ Instant Telegram BUY/SELL Alerts</li>
@@ -4256,7 +4256,7 @@
           <div class="plan-card">
             <div>
               <div style="font-weight:700;color:var(--blue);">VIP DESK</div>
-              <div class="plan-price">$25 <span style="font-size:0.85rem;color:var(--muted);">/ month</span></div>
+              <div class="plan-price">$20 <span style="font-size:0.85rem;color:var(--muted);">/ month</span></div>
               <ul class="plan-list">
                 <li>✓ Everything in Pro Telegram</li>
                 <li>✓ Custom Risk % &amp; ATR Multipliers</li>
@@ -6337,8 +6337,8 @@
       },
       {
         name: "Pro",
-        price: "$12",
-        sub: "or $120/year · save 17%",
+        price: "$10",
+        sub: "or $100/year · save 17%",
         sig: "Unlimited",
         chat: "Not included",
         ca: "6-AI + LTF/HTF",
@@ -6353,8 +6353,8 @@
       },
       {
         name: "VIP",
-        price: "$25",
-        sub: "or $250/year · save 17%",
+        price: "$20",
+        sub: "or $200/year · save 17%",
         sig: "Unlimited",
         chat: "Included",
         ca: "6-AI + Sniper A+",
@@ -6369,8 +6369,8 @@
       },
       {
         name: "Premium",
-        price: "$49",
-        sub: "or $490/year · save 17% • Full System Unlock",
+        price: "$50",
+        sub: "or $500/year · save 17% • Full System Unlock",
         sig: "Unlimited",
         chat: "Unlimited",
         ca: "Unlimited",
@@ -6484,7 +6484,7 @@
     cmpTbl.innerHTML = `
       <table>
         <thead>
-          <tr><th>Feature</th><th>Free ($0)</th><th>Pro ($12)</th><th>VIP ($25)</th><th>Premium ($49)</th></tr>
+          <tr><th>Feature</th><th>Free ($0)</th><th>Pro ($10)</th><th>VIP ($20)</th><th>Premium ($50)</th></tr>
         </thead>
         <tbody>
           <tr><td>Live MT5 Price &amp; Trend Guard Telegram (±15m USD News Pause)</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
@@ -6529,7 +6529,7 @@
     cmpTbl.innerHTML = `
       <table>
         <thead>
-          <tr><th>Feature</th><th>Free ($0)</th><th>Pro ($12)</th><th>VIP ($25)</th><th>Premium ($49)</th></tr>
+          <tr><th>Feature</th><th>Free ($0)</th><th>Pro ($10)</th><th>VIP ($20)</th><th>Premium ($50)</th></tr>
         </thead>
         <tbody>
           <tr><td>Live MT5 Price &amp; Trend Guard Telegram (3-SL 30m Breaker)</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
@@ -6754,17 +6754,17 @@
       const canVip = isFounder || (approved && ["vip", "premium"].includes(userPlan));
 
       const aiCards = document.querySelectorAll('.product-section[data-product="ai-signals"] .card');
-      setCardLock(aiCards[1], !canPro, "Chart Analyzer Locked", "Requires Pro ($12), VIP ($25), or Premium ($49) unlocked by Dev · Founder.");
+      setCardLock(aiCards[1], !canPro, "Chart Analyzer Locked", "Requires Pro ($10), VIP ($20), or Premium ($50) unlocked by Dev · Founder.");
       const acWrapEl = document.getElementById("analyzeChartsWrap");
-      setCardLock(acWrapEl, !canPro, "Analyze Charts (5-AI Mix) Locked", "Requires Pro ($12), VIP ($25), or Premium ($49) unlocked by Dev · Founder.");
+      setCardLock(acWrapEl, !canPro, "Analyze Charts (5-AI Mix) Locked", "Requires Pro ($10), VIP ($20), or Premium ($50) unlocked by Dev · Founder.");
 
       const newsSection = document.querySelector('.product-section[data-product="news-signals"] .card');
-      setCardLock(newsSection, !canVip, "News Signals Locked", canPro ? "Upgrade to VIP ($25) or Premium ($49) & ask Dev · Founder to unlock." : "Requires VIP ($25) or Premium ($49) unlocked by Dev · Founder.");
+      setCardLock(newsSection, !canVip, "News Signals Locked", canPro ? "Upgrade to VIP ($20) or Premium ($50) & ask Dev · Founder to unlock." : "Requires VIP ($20) or Premium ($50) unlocked by Dev · Founder.");
 
       const maCards = document.querySelectorAll('.product-section[data-product="market-analysis"] .card');
-      setCardLock(maCards[1], !canVip, "Macro & AI Engine Locked", canPro ? "Upgrade to VIP ($25) or Premium ($49) & ask Dev · Founder to unlock." : "Requires VIP ($25) or Premium ($49) unlocked by Dev · Founder.");
+      setCardLock(maCards[1], !canVip, "Macro & AI Engine Locked", canPro ? "Upgrade to VIP ($20) or Premium ($50) & ask Dev · Founder to unlock." : "Requires VIP ($20) or Premium ($50) unlocked by Dev · Founder.");
       const ksnrBox = document.getElementById("ksnrResultCard");
-      setCardLock(ksnrBox, !canVip, "VIP Members Only", "សម្រាប់គណនី VIP ($25) ឬ Premium ($49) — ចុចបើក VIP ឬទាក់ទង Dev · Founder តាម Telegram។");
+      setCardLock(ksnrBox, !canVip, "VIP Members Only", "សម្រាប់គណនី VIP ($20) ឬ Premium ($50) — ចុចបើក VIP ឬទាក់ទង Dev · Founder តាម Telegram។");
 
       const chatFab = document.getElementById("chatFab");
       // Update lock overlay message if logged in but not yet approved by Dev · Founder
@@ -7874,7 +7874,7 @@
               <div style="font-size:0.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.04em;">Total Due Today</div>
               <div id="payPlanDesc" style="font-size:0.76rem;color:#cbd5e1;margin-top:2px;">Full access for 1 month</div>
             </div>
-            <div id="payAmountText" style="font-size:1.65rem;font-weight:900;color:var(--gold);">$12.00</div>
+            <div id="payAmountText" style="font-size:1.65rem;font-weight:900;color:var(--gold);">$10.00</div>
           </div>
 
           <div id="payFormArea">
@@ -7929,8 +7929,8 @@
     const successArea = document.getElementById("paySuccessArea");
     const errEl = document.getElementById("payErrMsg");
 
-    const YEARLY_PRICES = { "Pro": "$120.00", "VIP": "$250.00", "Premium": "$490.00" };
-    let activeTier = { name: "Pro", price: "$49" };
+    const YEARLY_PRICES = { "Pro": "$100.00", "VIP": "$200.00", "Premium": "$500.00" };
+    let activeTier = { name: "Pro", price: "$10" };
     let activeCycle = "monthly";
     let activeRef = "";
 
@@ -8090,7 +8090,7 @@
       const bakongBox = document.getElementById("payBakongBox");
       if (staticBox) staticBox.style.display = "block";
       if (bakongBox) bakongBox.style.display = "none";
-      activeTier = tier || { name: "Pro", price: "$49" };
+      activeTier = tier || { name: "Pro", price: "$10" };
       activeCycle = "monthly";
       activeRef = "AKM-" + activeTier.name.toUpperCase() + "-" + Math.floor(1000 + Math.random() * 9000);
       planBadge.textContent = activeTier.name.toUpperCase() + " PLAN";

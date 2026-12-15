@@ -27,9 +27,9 @@ BAKONG_MERCHANT_CITY = os.getenv("BAKONG_MERCHANT_CITY", "Phnom Penh").strip() o
 BAKONG_PHONE = os.getenv("BAKONG_PHONE", "").strip()
 
 PLAN_PRICES = {
-    "pro": {"monthly": 12.0, "yearly": 120.0},
-    "vip": {"monthly": 25.0, "yearly": 250.0},
-    "premium": {"monthly": 49.0, "yearly": 490.0},
+    "pro": {"monthly": 10.0, "yearly": 100.0},
+    "vip": {"monthly": 20.0, "yearly": 200.0},
+    "premium": {"monthly": 50.0, "yearly": 500.0},
 }
 
 QR_TTL_SEC = 600  # 10 minutes per Bakong KHQR standard
