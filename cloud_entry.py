@@ -299,6 +299,103 @@ try:
 except Exception as _npwe:
     print(f"[Cloud Entry] news window normal pause skipped: {_npwe}")
 
+# Anti-SL-Streak & Rapid-Fire Signal Guard (12m cooldown between signals, 15m after SL, $4 zone dedupe)
+def _install_anti_sl_streak_guard(cooldown_sec: int = 720, sl_cooldown_sec: int = 900, zone_dedupe_pts: float = 4.0):
+    import time as _t
+    if getattr(_app_mod, "_anti_sl_streak_installed", False):
+        return
+
+    def _check_anti_streak(sym_key: str, side: str, entry_px=None, now_ts: float = None):
+        now_v = float(now_ts if now_ts is not None else _t.time())
+        try:
+            with _app_mod.lock:
+                hist = list(_app_mod.state.get("history") or [])[:40]
+                closed = list(_app_mod.state.get("closed_trades") or [])[-30:]
+        except Exception:
+            return True, None
+
+        for h in hist:
+            if not isinstance(h, dict) or (h.get("symbol") or "XAUUSD") != sym_key:
+                continue
+            h_ts = float(h.get("generated_ts") or h.get("opened_ts") or 0)
+            if h_ts > 0 and 0 <= (now_v - h_ts) < cooldown_sec:
+                rem_m = max(1, int((cooldown_sec - (now_v - h_ts) + 59) // 60))
+                return False, f"Anti-SL-Streak Cooldown ({rem_m}m left before next signal)"
+            if entry_px is not None and h.get("signal") == side and h_ts > 0 and 0 <= (now_v - h_ts) < 1800:
+                h_ent = h.get("entry")
+                if h_ent is not None and sym_key == "XAUUSD" and abs(float(entry_px) - float(h_ent)) < zone_dedupe_pts:
+                    return False, f"Zone Dedupe: {side} within ${zone_dedupe_pts:.0f} of recent signal"
+
+        for tr in reversed(closed):
+            if not isinstance(tr, dict) or (tr.get("symbol") or "XAUUSD") != sym_key:
+                continue
+            tr_side = str(tr.get("signal") or tr.get("side") or "").upper()
+            if tr_side != side:
+                continue
+            outcome = str(tr.get("outcome") or "").upper()
+            is_sl = ("SL" in outcome) or (tr.get("win") is False and "TP" not in outcome)
+            if not is_sl:
+                continue
+            c_ts = float(tr.get("closed_ts") or tr.get("opened_ts") or 0)
+            if c_ts > 0 and 0 <= (now_v - c_ts) < sl_cooldown_sec:
+                rem_m = max(1, int((sl_cooldown_sec - (now_v - c_ts) + 59) // 60))
+                return False, f"Post-SL Guard: paused {rem_m}m after recent {side} SL"
+        return True, None
+
+    _prev_eval = getattr(_app_mod, "evaluate", None)
+    if callable(_prev_eval) and not getattr(_prev_eval, "_anti_streak_wrapped", False):
+        def _streak_guarded_eval(*args, **kwargs):
+            res = _prev_eval(*args, **kwargs)
+            if isinstance(res, dict) and res.get("signal") in ("BUY", "SELL"):
+                m1_arg = args[0] if len(args) > 0 else kwargs.get("m1")
+                s_arg = args[2] if len(args) > 2 else kwargs.get("s")
+                sym_k = "BTCUSD" if (s_arg is not None and getattr(s_arg, "min_sl_dist", 12) >= 30) else "XAUUSD"
+                ent_px = None
+                try:
+                    if isinstance(m1_arg, dict) and m1_arg.get("close"):
+                        ent_px = float(m1_arg["close"][-1])
+                except Exception:
+                    ent_px = None
+                ok, reason = _check_anti_streak(sym_k, res["signal"], ent_px)
+                if not ok:
+                    res["signal"] = "WAIT"
+                    res["reason"] = reason
+            return res
+        _streak_guarded_eval._anti_streak_wrapped = True
+        _app_mod.evaluate = _streak_guarded_eval
+
+    _prev_ca = getattr(_app_mod, "build_chart_analyzer", None)
+    if callable(_prev_ca) and not getattr(_prev_ca, "_anti_streak_wrapped", False):
+        def _streak_guarded_ca(sym_key, *args, **kwargs):
+            ca = _prev_ca(sym_key, *args, **kwargs)
+            if isinstance(ca, dict) and ca.get("side") in ("BUY", "SELL"):
+                lp = ca.get("limit_price") or ca.get("price")
+                now_arg = args[7] if len(args) > 7 else kwargs.get("now_ts")
+                ok, reason = _check_anti_streak(sym_key, ca["side"], lp, now_ts=now_arg)
+                if not ok:
+                    ca = dict(ca)
+                    ca["side"] = "WAIT"
+                    ca["order_type"] = "COOLDOWN"
+                    ca["limit_price"] = None
+                    ca["zone_low"] = None
+                    ca["zone_high"] = None
+                    ca["sl"] = None
+                    ca["tp1"] = None
+                    ca["tp2"] = None
+                    ca["tp3"] = None
+                    ca["note"] = reason
+            return ca
+        _streak_guarded_ca._anti_streak_wrapped = True
+        _app_mod.build_chart_analyzer = _streak_guarded_ca
+
+    _app_mod._anti_sl_streak_installed = True
+
+try:
+    _install_anti_sl_streak_guard()
+except Exception as _asge:
+    print(f"[Cloud Entry] anti-SL-streak guard skipped: {_asge}")
+
+
 
 
 try:
