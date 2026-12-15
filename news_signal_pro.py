@@ -40,7 +40,7 @@ _MAJOR_USD_KEYWORDS = (
     "adp nonfarm",
     # Inflation & Fed / Rates / Yields
     "core cpi",
-    "cpi",
+    "Core PPI m/m",
     "consumer price",
     "core pce",
     "pce",
