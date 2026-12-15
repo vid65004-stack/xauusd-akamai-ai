@@ -308,9 +308,14 @@ def _install_anti_sl_streak_guard(cooldown_sec: int = 720, sl_cooldown_sec: int 
     def _check_anti_streak(sym_key: str, side: str, entry_px=None, now_ts: float = None):
         now_v = float(now_ts if now_ts is not None else _t.time())
         try:
-            with _app_mod.lock:
+            # Never block on _app_mod.lock (non-reentrant threading.Lock): build_chart_analyzer is called inside `with lock:` in app.py!
+            got_lock = _app_mod.lock.acquire(blocking=False)
+            try:
                 hist = list(_app_mod.state.get("history") or [])[:40]
                 closed = list(_app_mod.state.get("closed_trades") or [])[-30:]
+            finally:
+                if got_lock:
+                    _app_mod.lock.release()
         except Exception:
             return True, None
 
