@@ -6,8 +6,8 @@ Groups all High-Impact USD events at the same release timestamp into ONE signal:
   2) At release: Force-refresh Actual prints + confirmation
   3) 15-16m after release: Fill & Result check (not filled 0R / TP / SL)
 
-Includes Unified Chart Analyzer (M15/H1) Sync Guard so Telegram alerts NEVER
-contradict the web Chart Analyzer or MT5 Auto-Trader.
+Includes Unified Chart Analyzer (M15/H1) Sync Guard so Telegram alerts stay
+aligned with the web Chart Analyzer and MT5 Auto-Trader.
 """
 import html
 import json
@@ -140,14 +140,14 @@ def _group_lean(group, all_events=None):
 def _get_synced_chart_analyzer_direction(state):
     """
     Check the unified M15 + H1 Chart Analyzer consensus so Telegram alerts
-    stay 100% aligned with the web Chart Analyzer and MT5 Auto-Trader.
+    stay aligned with the web Chart Analyzer and MT5 Auto-Trader.
     Returns ('BUY' | 'SELL' | 'WAIT', reason_str).
     """
-    # 1. Check cached Chart Analyzer result in shared state first (fast, zero latency)
+    # 1. Check cached Chart Analyzer result in shared state first (fast, zero lock risk)
     try:
         for k in ("chart_analysis_m15", "last_chart_analysis", "chart_analyzer_xauusd"):
             cached = (state or {}).get(k)
-            if isinstance(cached, dict) and (time.time() - float(cached.get("_ts", 0))) < 180:
+            if isinstance(cached, dict) and (time.time() - float(cached.get("_ts", 0))) < 240:
                 s = str(cached.get("side") or "WAIT").upper()
                 agree = int(cached.get("agree_count") or 0)
                 if s in ("BUY", "SELL") and (agree == 0 or agree >= 4):
@@ -156,41 +156,7 @@ def _get_synced_chart_analyzer_direction(state):
     except Exception:
         pass
 
-    # 2. Query local /api/analyze_charts_pro endpoint (M15 + H1 6-AI Fast Deep)
-    try:
-        port = os.getenv("PORT", "5000")
-        url = f"http://127.0.0.1:{port}/api/analyze_charts_pro"
-        payload = json.dumps({
-            "symbol": "XAUUSD",
-            "timeframe": "M15",
-            "ltf": "M15",
-            "htf": "H1",
-            "tf": "M15",
-            "ai_model": "consensus-6",
-            "use_ai": True,
-            "fast_mode": True,
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=payload,
-            headers={"Content-Type": "application/json", "User-Agent": "AKAMAI-TG-SyncGuard/1.0"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        if isinstance(data, dict) and data.get("ok"):
-            side = str(data.get("side") or "WAIT").upper()
-            agree = int(data.get("agree_count") or 0)
-            if isinstance(state, dict):
-                data["_ts"] = time.time()
-                state["chart_analysis_m15"] = data
-            if side in ("BUY", "SELL") and (agree == 0 or agree >= 4):
-                return side, f"Chart Analyzer M15={side} ({agree}/6 AI)"
-            return "WAIT", f"Chart Analyzer M15={side} ({agree}/6 AI)"
-    except Exception:
-        pass
-
-    # 3. Fallback: strict H1 + M15 EMA alignment check
+    # 2. Fallback: strict H1 + M15 EMA alignment check without HTTP self-call
     try:
         from ksnr_pro import _get_chart_candles, _ema_series
         h1_c, _, _ = _get_chart_candles("XAUUSD", "XAUUSD", "H1")
@@ -252,7 +218,6 @@ def start_news_signal_pro(state, lock, send_telegram_text, refresh_news_if_neede
                 if not sig_dir:
                     return ""
 
-                # Only enforce XAUUSD Chart Analyzer sync on Gold signals (leave BTC/others untouched)
                 is_gold = ("XAUUSD" in up or "GOLD" in up or ("BTC" not in up and "ETH" not in up))
                 now_ts = time.time()
 
@@ -260,7 +225,7 @@ def start_news_signal_pro(state, lock, send_telegram_text, refresh_news_if_neede
                 if now_ts < _tg_guard_state["locked_until"].get(sig_dir, 0.0):
                     return f"{sig_dir} paused (consecutive SLs · 45m cooldown)"
 
-                # 2) Same-direction anti-spam cooldown (45m) to stop chain entries
+                # 2) Same-direction anti-spam cooldown (45m)
                 last_ts = _tg_guard_state["last_sent"].get(sig_dir, 0.0)
                 if last_ts > 0 and (now_ts - last_ts) < 2700:
                     return f"{sig_dir} cooldown (<45m since last {sig_dir})"
@@ -277,7 +242,7 @@ def start_news_signal_pro(state, lock, send_telegram_text, refresh_news_if_neede
                 if sig_dir == "BUY" and "H1 BIAS: BEARISH" in up:
                     return "H1 Bias is Bearish (opposite to BUY)"
 
-                # 5) 100% Sync with Web Chart Analyzer (M15 + H1 6-AI Consensus) for XAUUSD
+                # 5) Sync with Web Chart Analyzer (M15 + H1 6-AI Consensus) for XAUUSD
                 if is_gold:
                     ca_dir, ca_why = _get_synced_chart_analyzer_direction(state)
                     if ca_dir != sig_dir:
@@ -452,19 +417,6 @@ def _tick(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbol
             confirmed = (actual_dir == rec["lean"]) if actual_dir else True
             act_summary = " | ".join(act_parts) if act_parts else "Live M1"
 
-            if confirmed:
-                msg = (
-                    f"✅ <b>News Signal (Beta) • Lean confirmed: {rec['lean']}</b>\n"
-                    f"{rec['title']}: {act_summary}\n"
-                    f"Plan only after the first 1-minute candle closes and the spread is back to normal.\n"
-                    f"<i>Spreads widen at the release; stops can slip.</i>"
-                )
-            else:
-                msg = (
-                    f"❌ <b>News Signal (Beta) • Lean cancelled</b>\n"
-                    f"{rec['title']}: {act_summary} (opposite to {rec['lean']} lean).\n"
-                    f"<i>No trade.</i>"
-                )
             # Single-signal mode: update website state silently without duplicate Stage 2 Telegram message
             with _news_pro_lock:
                 _tracked_news[key]["stage"] = 2 if confirmed else 3
@@ -503,11 +455,6 @@ def _tick(state, lock, send_telegram_text, refresh_news_if_needed, broker_symbol
                                 result_txt = "Filled (In Progress)"
 
             act_summary = rec.get("actual_summary") or "Live M1"
-            msg = (
-                f"📊 <b>News Signal (Beta) • Result</b>\n"
-                f"{rec['title']}: Lean {rec['lean']} • {act_summary} • <b>{result_txt}</b>\n"
-                f"<i>Spreads widen at the release; stops can slip.</i>"
-            )
             # Single-signal mode: update website state silently without duplicate Stage 3 Telegram message
             with _news_pro_lock:
                 _tracked_news[key]["stage"] = 3
