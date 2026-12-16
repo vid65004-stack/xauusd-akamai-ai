@@ -1,26 +1,20 @@
 """
 Dedicated 6-AI Market Analysis Mix Engine (ai_market_mix.py) for AKAMAI AI SIGNAL.
-Supports BOTH shared free-tier keys (GEMINI_API_KEY + AI_API_KEY/OPENROUTER_API_KEY)
-AND individual per-model API keys (GEMINI_FLASH_KEY, GEMINI_PRO_KEY, OPENAI_API_KEY,
-DEEPSEEK_API_KEY, QWEN_API_KEY, LLAMA_API_KEY / GROQ_API_KEY):
-1. Gemini 2.5 Flash (Chart Vision & Candlestick/FVG/Sweep)
-2. Gemini 2.5 Pro (H1 + M15 Multi-Timeframe Structure)
-3. ChatGPT / GPT (OpenAI GPT-4o-mini or OpenRouter Free fallback — Macro & Entry Timing)
-4. DeepSeek R1 (Quant Risk-to-Reward Math)
-5. Qwen 72B (Institutional Trade Plan)
-6. Llama 3.3 70B (Orderflow & Session Liquidity)
+1. Gemini 2.5 Flash
+2. Gemini 2.5 Pro
+3. ChatGPT (GPT)
+4. DeepSeek R1
+5. Qwen 72B
+6. Llama 3.3 70B
 """
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
 import re
 import sys
+import time as _t
 import urllib.error
 import urllib.request
-
-GEMINI_API_KEY_MIX = os.getenv("GEMINI_API_KEY", "")
-OPENROUTER_API_KEY_MIX = os.getenv("AI_API_KEY", "") or os.getenv("OPENROUTER_API_KEY", "")
-OPENROUTER_URL_MIX = os.getenv("AI_BASE_URL", "https://openrouter.ai/api/v1/chat/completions")
 
 AI_MODEL_LABELS = {
     "consensus-6": "6-AI Mix (Flash + Pro + ChatGPT + DeepSeek + Qwen + Llama)",
@@ -34,19 +28,13 @@ AI_MODEL_LABELS = {
     "llama-free": "Llama 3.3 70B",
 }
 
-
-def _get_runtime_cfg():
-    main_mod = sys.modules.get("__main__")
-    gem_key = (GEMINI_API_KEY_MIX or getattr(main_mod, "GEMINI_API_KEY", "") or "").strip()
-    ai_key = (
-        OPENROUTER_API_KEY_MIX
-        or os.getenv("OPENROUTER_API_KEY", "")
-        or getattr(main_mod, "AI_API_KEY", "")
-        or getattr(main_mod, "OPENROUTER_API_KEY", "")
-        or ""
-    ).strip()
-    ai_url = (OPENROUTER_URL_MIX or getattr(main_mod, "AI_BASE_URL", "") or "https://openrouter.ai/api/v1/chat/completions").strip()
-    return gem_key, ai_key, ai_url
+_JUNK_PATTERNS = (
+    "your concise 1-sentence market analysis here",
+    "1 crisp sentence on confluence & entry",
+    "the user wants a json response",
+    "weak adx range between support and resistance; wait for breakout",
+    "range consolidation",
+)
 
 
 def _get_env_or_main(*names):
@@ -58,26 +46,103 @@ def _get_env_or_main(*names):
     return ""
 
 
-def _extract_json(txt):
-    txt = (txt or "").strip()
-    if not txt:
+def _get_runtime_cfg():
+    gem_key = _get_env_or_main("GEMINI_API_KEY")
+    ai_key = _get_env_or_main("AI_API_KEY", "OPENROUTER_API_KEY")
+    ai_url = _get_env_or_main("AI_BASE_URL") or "https://openrouter.ai/api/v1/chat/completions"
+    return gem_key, ai_key, ai_url
+
+
+def _clean_text(s):
+    s = re.sub(r"\*\*|__|`", "", str(s or ""))
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def _is_junk(s):
+    low = _clean_text(s).lower()
+    if not low or low in (".", "..", "...", "none", "null", "n/a"):
+        return True
+    if low.startswith(("here's a thinking process", "we are given:")):
+        return True
+    return any(p in low for p in _JUNK_PATTERNS)
+
+
+def _normalize_bias(val, fallback="NEUTRAL"):
+    up = str(val or "").upper().strip()
+    if "|" in up:
+        for part in up.split("|"):
+            p = part.strip()
+            if p in ("BULLISH", "BEARISH", "NEUTRAL"):
+                return p
+    if up in ("BULLISH", "BEARISH", "NEUTRAL"):
+        return up
+    if "BULL" in up:
+        return "BULLISH"
+    if "BEAR" in up:
+        return "BEARISH"
+    return fallback
+
+
+def _extract_json(txt, fallback_bias="NEUTRAL"):
+    raw = (txt or "").strip()
+    if not raw:
         return None
-    try:
-        return json.loads(txt)
-    except Exception:
-        pass
-    m = re.search(r"\{.*\}", txt, re.S)
-    if m:
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.I | re.S).strip()
+
+    obj = None
+    for cand in (cleaned, raw):
         try:
-            return json.loads(m.group(0))
+            loaded = json.loads(cand)
+            if isinstance(loaded, dict):
+                obj = loaded
+                break
         except Exception:
             pass
-    up = txt.upper()
-    bias = "BULLISH" if "BULLISH" in up else ("BEARISH" if "BEARISH" in up else "NEUTRAL")
-    return {"chart_bias": bias, "pattern": "AI Price Action", "vision_note": txt[:200]}
+        for m in reversed(list(re.finditer(r"\{.*?\}", cand, re.S))):
+            try:
+                loaded = json.loads(m.group(0))
+                if isinstance(loaded, dict) and ("chart_bias" in loaded or "vision_note" in loaded or "pattern" in loaded):
+                    obj = loaded
+                    break
+            except Exception:
+                pass
+        if obj:
+            break
+
+    if isinstance(obj, dict):
+        bias = _normalize_bias(obj.get("chart_bias"), fallback_bias)
+        note = _clean_text(obj.get("vision_note", ""))
+        pat = _clean_text(obj.get("pattern", ""))
+        if _is_junk(note):
+            note = pat if not _is_junk(pat) else ""
+        if not note or len(note) < 8:
+            return None
+        return {
+            "chart_bias": bias,
+            "pattern": (pat if not _is_junk(pat) else "Price Structure")[:50],
+            "vision_note": note[:180],
+        }
+
+    # Plain-text fallback if model didn't return strict JSON
+    line = _clean_text(cleaned)
+    if _is_junk(line) or len(line) < 12:
+        return None
+    up = line.upper()
+    if "BULLISH" in up and "BEARISH" not in up:
+        bias = "BULLISH"
+    elif "BEARISH" in up and "BULLISH" not in up:
+        bias = "BEARISH"
+    else:
+        bias = fallback_bias
+    return {
+        "chart_bias": bias,
+        "pattern": "Price Action",
+        "vision_note": line[:180],
+    }
 
 
-def _call_gemini(model_name, prompt, image_b64="", image_mime="image/png", custom_key="", fast_mode=True):
+def _call_gemini(model_name, prompt, image_b64="", image_mime="image/png", custom_key="", fast_mode=True, fallback_bias="NEUTRAL"):
     shared_key, _, _ = _get_runtime_cfg()
     key = (custom_key or shared_key or "").strip()
     if not key:
@@ -87,45 +152,48 @@ def _call_gemini(model_name, prompt, image_b64="", image_mime="image/png", custo
         raw_b64 = image_b64.split(",", 1)[-1].strip()
         mime = (image_mime or "image/png").split(";")[0].strip()
         parts.append({"inline_data": {"mime_type": mime, "data": raw_b64}})
-    candidates = [model_name]
-    if "pro" in model_name:
-        candidates = ["gemini-2.5-pro", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
-    elif "flash" in model_name:
-        candidates = ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
+
+    candidates = ["gemini-2.5-pro", "gemini-2.5-flash"] if "pro" in model_name else ["gemini-2.5-flash"]
+    is_aq_key = key.startswith("AQ.")
 
     for cand in candidates:
         gen_cfg = {
-            "temperature": 0.1 if fast_mode else 0.15,
-            "maxOutputTokens": 320 if fast_mode else 480,
+            "temperature": 0.15,
+            "maxOutputTokens": 280 if fast_mode else 420,
             "responseMimeType": "application/json",
         }
-        if "2.5-flash" in cand or "3.5-flash" in cand:
-            gen_cfg["thinkingConfig"] = {"thinkingBudget": 384 if fast_mode else 1024}
-        elif "2.5-pro" in cand:
-            gen_cfg["thinkingConfig"] = {"thinkingBudget": 512 if fast_mode else 2048}
+        payload = json.dumps({
+            "contents": [{"parts": parts}],
+            "generationConfig": gen_cfg,
+        }).encode("utf-8")
 
-        for use_thinking in (True, False):
-            cfg = dict(gen_cfg)
-            if not use_thinking:
-                cfg.pop("thinkingConfig", None)
-            payload = json.dumps({
-                "contents": [{"parts": parts}],
-                "generationConfig": cfg,
-            }).encode("utf-8")
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent?key={key}"
+        base_url = f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent"
+        endpoints = (
+            [
+                (base_url, {"Content-Type": "application/json", "x-goog-api-key": key}),
+                (f"{base_url}?key={key}", {"Content-Type": "application/json"}),
+            ]
+            if is_aq_key
+            else [
+                (f"{base_url}?key={key}", {"Content-Type": "application/json"}),
+                (base_url, {"Content-Type": "application/json", "x-goog-api-key": key}),
+            ]
+        )
+
+        for url, headers in endpoints:
             try:
-                req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-                with urllib.request.urlopen(req, timeout=(5.5 if fast_mode else 10.0)) as resp:
+                req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+                with urllib.request.urlopen(req, timeout=(6.0 if fast_mode else 10.0)) as resp:
                     body = json.loads(resp.read().decode("utf-8"))
                 c_parts = body["candidates"][0]["content"]["parts"]
                 txt = "".join(p.get("text", "") for p in c_parts if not p.get("thought"))
                 if not txt and c_parts:
                     txt = c_parts[-1].get("text", "")
-                parsed = _extract_json(txt)
+                parsed = _extract_json(txt, fallback_bias)
                 if parsed:
                     return parsed
             except urllib.error.HTTPError as he:
-                if he.code == 400 and use_thinking:
+                if he.code in (400, 401, 403, 404):
                     continue
                 break
             except Exception:
@@ -133,7 +201,7 @@ def _call_gemini(model_name, prompt, image_b64="", image_mime="image/png", custo
     return None
 
 
-def _call_openai_compat(url, api_key, model_name, prompt, image_b64="", image_mime="image/png", fast_mode=True):
+def _call_openai_compat(url, api_key, model_name, prompt, image_b64="", image_mime="image/png", fast_mode=True, fallback_bias="NEUTRAL"):
     if not api_key:
         return None
     if image_b64 and ("openai.com" in url or "gpt-4" in model_name):
@@ -150,34 +218,56 @@ def _call_openai_compat(url, api_key, model_name, prompt, image_b64="", image_mi
         "model": model_name,
         "messages": [{"role": "user", "content": user_content}],
         "temperature": 0.2,
-        "max_tokens": 320 if fast_mode else 480,
+        "max_tokens": 280 if fast_mode else 420,
     }).encode("utf-8")
-    try:
-        req = urllib.request.Request(
-            url,
-            data=payload,
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}", "HTTP-Referer": "https://xauusd-akamai-ai.onrender.com", "X-Title": "AKAMAI AI SIGNAL"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=(4.0 if fast_mode else 11.0)) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-        msg = body["choices"][0]["message"]
-        txt = (msg.get("content") or msg.get("reasoning") or msg.get("reasoning_content") or "")
-        return _extract_json(txt)
-    except Exception:
-        return None
+
+    timeout_sec = 5.5 if fast_mode else 10.0
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(
+                url,
+                data=payload,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {api_key}",
+                    "HTTP-Referer": "https://xauusd-akamai-ai.onrender.com",
+                    "X-Title": "AKAMAI AI SIGNAL",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            msg = body["choices"][0]["message"]
+            txt = msg.get("content") or msg.get("reasoning") or msg.get("reasoning_content") or ""
+            parsed = _extract_json(txt, fallback_bias)
+            if parsed:
+                return parsed
+        except urllib.error.HTTPError as he:
+            if he.code in (429, 502, 503, 504) and attempt == 0:
+                _t.sleep(0.5)
+                continue
+            return None
+        except Exception:
+            if attempt == 0:
+                _t.sleep(0.4)
+                continue
+            return None
+    return None
 
 
-def _call_openrouter_free(candidates, prompt, custom_key="", fast_mode=True):
+def _call_openrouter_free(candidates, prompt, custom_key="", fast_mode=True, fallback_bias="NEUTRAL"):
     _, shared_key, ai_url = _get_runtime_cfg()
     ai_key = (custom_key or shared_key or "").strip()
     if not ai_key:
         return None, "Gemini Free Fallback"
-    ordered = ["openrouter/free"] if fast_mode else (["openrouter/free"] + [m for m in candidates if m != "openrouter/free"])
-    for m in ordered:
-        if not (m.endswith(":free") or m == "openrouter/free"):
-            continue
-        res = _call_openai_compat(ai_url, ai_key, m, prompt, fast_mode=fast_mode)
+
+    pool = []
+    for m in (["openrouter/free"] + list(candidates)):
+        if (m.endswith(":free") or m == "openrouter/free") and m not in pool:
+            pool.append(m)
+
+    for m in pool[:2]:
+        res = _call_openai_compat(ai_url, ai_key, m, prompt, fast_mode=fast_mode, fallback_bias=fallback_bias)
         if res:
             return res, f"Free ({m})"
     return None, "Gemini Free Fallback"
@@ -189,40 +279,63 @@ def _run_one(model_id, prompt, image_b64, image_mime, fallback_bias, fallback_no
     mode = "Free AI"
 
     if model_id == "gemini-2.5-flash":
-        res = _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime, fast_mode=fast_mode)
+        res = _call_gemini(
+            "gemini-2.5-flash", prompt, image_b64, image_mime,
+            custom_key=_get_env_or_main("GEMINI_FLASH_KEY"),
+            fast_mode=fast_mode, fallback_bias=fallback_bias,
+        )
     elif model_id == "gemini-2.5-pro":
-        res = _call_gemini("gemini-2.5-pro", prompt, image_b64, image_mime, fast_mode=fast_mode)
+        res = _call_gemini(
+            "gemini-2.5-pro", prompt, image_b64, image_mime,
+            custom_key=_get_env_or_main("GEMINI_PRO_KEY"),
+            fast_mode=fast_mode, fallback_bias=fallback_bias,
+        )
         if not res:
-            res = _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime, fast_mode=fast_mode)
-            mode = "Flash Free Fallback"
+            res = _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime, fast_mode=fast_mode, fallback_bias=fallback_bias)
+            if res:
+                mode = "Flash Free Fallback"
     elif model_id == "openai-gpt":
         k_gpt = _get_env_or_main("OPENAI_API_KEY", "CHATGPT_API_KEY", "GPT_API_KEY")
         k_gh = _get_env_or_main("GITHUB_TOKEN", "GH_TOKEN")
         gpt_model = _get_env_or_main("OPENAI_MODEL") or "gpt-4o-mini"
         if k_gpt:
-            res = _call_openai_compat("https://api.openai.com/v1/chat/completions", k_gpt, gpt_model, prompt, image_b64, image_mime, fast_mode=fast_mode)
-            mode = f"OpenAI ({gpt_model})"
+            res = _call_openai_compat("https://api.openai.com/v1/chat/completions", k_gpt, gpt_model, prompt, image_b64, image_mime, fast_mode=fast_mode, fallback_bias=fallback_bias)
+            if res:
+                mode = f"OpenAI ({gpt_model})"
         if not res and k_gh:
             gh_model = gpt_model if "/" in gpt_model else f"openai/{gpt_model}"
-            res = _call_openai_compat("https://models.github.ai/inference/chat/completions", k_gh, gh_model, prompt, image_b64, image_mime, fast_mode=fast_mode)
+            res = _call_openai_compat("https://models.github.ai/inference/chat/completions", k_gh, gh_model, prompt, image_b64, image_mime, fast_mode=fast_mode, fallback_bias=fallback_bias)
             if res:
                 mode = f"GitHub Free ({gh_model})"
         if not res:
-            res, mode = _call_openrouter_free(["openai/gpt-oss-120b:free", "openrouter/free"], prompt, fast_mode=fast_mode)
-        if not res:
-            res = _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime, fast_mode=fast_mode)
+            res, mode = _call_openrouter_free(["openai/gpt-oss-120b:free", "openrouter/free"], prompt, fast_mode=fast_mode, fallback_bias=fallback_bias)
     elif model_id == "deepseek-free":
-        res, mode = _call_openrouter_free(["deepseek/deepseek-r1:free", "openrouter/free"], prompt, fast_mode=fast_mode)
-        if not res:
-            res = _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime, fast_mode=fast_mode)
+        res, mode = _call_openrouter_free(
+            ["deepseek/deepseek-r1:free", "openrouter/free"], prompt,
+            custom_key=_get_env_or_main("DEEPSEEK_API_KEY"),
+            fast_mode=fast_mode, fallback_bias=fallback_bias,
+        )
     elif model_id == "qwen-free":
-        res, mode = _call_openrouter_free(["qwen/qwen-2.5-72b-instruct:free", "qwen/qwen3-235b-a22b:free", "openrouter/free"], prompt, fast_mode=fast_mode)
-        if not res:
-            res = _call_gemini("gemini-2.5-pro", prompt, image_b64, image_mime, fast_mode=fast_mode) or _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime, fast_mode=fast_mode)
+        res, mode = _call_openrouter_free(
+            ["qwen/qwen-2.5-72b-instruct:free", "qwen/qwen3-235b-a22b:free", "openrouter/free"], prompt,
+            custom_key=_get_env_or_main("QWEN_API_KEY"),
+            fast_mode=fast_mode, fallback_bias=fallback_bias,
+        )
     elif model_id == "llama-free":
-        res, mode = _call_openrouter_free(["meta-llama/llama-3.3-70b-instruct:free", "openrouter/free"], prompt, fast_mode=fast_mode)
-        if not res:
-            res = _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime, fast_mode=fast_mode)
+        res, mode = _call_openrouter_free(
+            ["meta-llama/llama-3.3-70b-instruct:free", "openrouter/free"], prompt,
+            custom_key=_get_env_or_main("LLAMA_API_KEY", "GROQ_API_KEY"),
+            fast_mode=fast_mode, fallback_bias=fallback_bias,
+        )
+
+    # Cross-provider fallback so models don't sit idle if one provider fails
+    if not isinstance(res, dict):
+        if model_id not in ("gemini-2.5-flash", "gemini-2.5-pro"):
+            res = _call_gemini("gemini-2.5-flash", prompt, "", "image/png", fast_mode=fast_mode, fallback_bias=fallback_bias)
+            if res:
+                mode = "Gemini Fallback"
+        else:
+            res, mode = _call_openrouter_free(["openrouter/free"], prompt, fast_mode=fast_mode, fallback_bias=fallback_bias)
 
     if not isinstance(res, dict):
         return {
@@ -235,9 +348,9 @@ def _run_one(model_id, prompt, image_b64, image_mime, fallback_bias, fallback_no
 
     return {
         "model_label": label,
-        "chart_bias": str(res.get("chart_bias", fallback_bias)).upper(),
-        "pattern": str(res.get("pattern", "Structure")),
-        "vision_note": str(res.get("vision_note", fallback_note)),
+        "chart_bias": _normalize_bias(res.get("chart_bias"), fallback_bias),
+        "pattern": _clean_text(res.get("pattern", "Structure"))[:50] or "Structure",
+        "vision_note": _clean_text(res.get("vision_note", fallback_note))[:180] or fallback_note,
         "mode": mode,
     }
 
@@ -262,7 +375,6 @@ def analyze_market_mix(model_id, image_b64, image_mime, sym, tf_label, spot, h1_
     except Exception:
         learning_note = ""
 
-    import time as _t
     cache_key = (model_id, sym, tf_label, round(float(spot or 0), 1), h1_label, bool(image_b64), indicators_ctx[:60], bool(fast_mode))
     t0 = _t.time()
     now_t = _t.time()
@@ -271,17 +383,16 @@ def analyze_market_mix(model_id, image_b64, image_mime, sym, tf_label, spot, h1_
         return cached_res[1]
 
     base_prompt = (
-        f"You are an institutional Gold/Forex quant analyst. Analyze {sym} ({tf_label}) "
-        f"{'using chart screenshot + live data' if has_img else 'using live multi-indicator data'}. "
-        f"Spot ${spot:,.2f} | H1 {h1_label} (ADX {h1_adx:.0f}, RSI {h1_rsi:.0f}) | S ${recent_low:,.2f} / R ${recent_high:,.2f}. "
-        + (f"Deep Indicators: {indicators_ctx}. " if indicators_ctx else "")
-        + (f"Track Record Self-Correction: {learning_note}. " if learning_note else "")
-        + "Reason deeply on trend, pullback zone, MACD/BB/FVG & fakeout risk, then reply ONLY in compact JSON: "
-        '{"chart_bias": "BULLISH|BEARISH|NEUTRAL", "pattern": "short setup name", "vision_note": "1 crisp sentence on confluence & entry."}'
+        f"Analyze {sym} ({tf_label}) {'with chart image + live stats' if has_img else 'with live stats'}: "
+        f"Spot ${spot:,.2f}, H1 {h1_label} (ADX {h1_adx:.0f}, RSI {h1_rsi:.0f}), Support ${recent_low:,.2f}, Resistance ${recent_high:,.2f}. "
+        + (f"Indicators: {indicators_ctx}. " if indicators_ctx else "")
+        + (f"Notes: {learning_note}. " if learning_note else "")
+        + "Return ONLY compact JSON with your own analysis: "
+        '{"chart_bias": "BULLISH", "pattern": "Breakout Retest", "vision_note": "Price holds above support with bullish momentum."}'
     )
 
     if model_id not in ("consensus-4", "consensus-5", "consensus-6"):
-        one = _run_one(model_id, base_prompt, image_b64, image_mime, fallback_bias, fallback_note)
+        one = _run_one(model_id, base_prompt, image_b64, image_mime, fallback_bias, fallback_note, fast_mode=fast_mode)
         return {
             "chart_bias": one["chart_bias"],
             "pattern": one["pattern"],
@@ -300,7 +411,6 @@ def analyze_market_mix(model_id, image_b64, image_mime, sym, tf_label, spot, h1_
         ("qwen-free", "Focus on Institutional Trade Plan & liquidity."),
         ("llama-free", "Focus on Orderflow, Session Liquidity & Macro Confluence."),
     ]
-    from concurrent.futures import as_completed
     results = []
     ex = ThreadPoolExecutor(max_workers=6)
     fut_map = {
@@ -308,7 +418,7 @@ def analyze_market_mix(model_id, image_b64, image_mime, sym, tf_label, spot, h1_
         for mid, focus in roles
     }
     try:
-        for fut in as_completed(fut_map, timeout=(9.5 if fast_mode else 15.0)):
+        for fut in as_completed(fut_map, timeout=(10.0 if fast_mode else 16.0)):
             try:
                 results.append(fut.result())
             except Exception:
@@ -317,6 +427,7 @@ def analyze_market_mix(model_id, image_b64, image_mime, sym, tf_label, spot, h1_
         pass
     finally:
         ex.shutdown(wait=False)
+
     done_labels = {r.get("model_label") for r in results}
     for mid, _ in roles:
         lbl = AI_MODEL_LABELS.get(mid, mid)
@@ -369,12 +480,11 @@ def analyze_fundamental_news_mix(events_text, spot, h1_bias, m5_bias, macro_ctx=
     fallback_side = "BULLISH" if h1_bias == 1 else ("BEARISH" if h1_bias == -1 else "NEUTRAL")
 
     prompt = (
-        f"You are an institutional Macro & Gold (XAUUSD) Fundamental Analyst. "
-        f"A High-Impact USD news release is in 10 minutes:\n{events_text}\n"
-        f"XAUUSD Spot: ${spot:,.2f} | H1 Bias: {h1_str} | M5 Bias: {m5_str}"
+        f"High-Impact USD news in 10m:\n{events_text}\n"
+        f"XAUUSD Spot: ${spot:,.2f} | H1: {h1_str} | M5: {m5_str}"
         + (f" | Macro: {macro_ctx}" if macro_ctx else "")
-        + "\nDetermine the expected Gold (XAUUSD) fundamental reaction (remember: stronger USD = Gold SELL, weaker USD = Gold BUY). "
-        'Reply ONLY in valid JSON: {"chart_bias": "BULLISH|BEARISH|NEUTRAL", "pattern": "Fundamental Edge", "vision_note": "1 concise sentence explaining USD impact on Gold."}'
+        + "\nStronger USD = Gold SELL, weaker USD = Gold BUY. Return ONLY compact JSON: "
+        '{"chart_bias": "NEUTRAL", "pattern": "Fundamental Edge", "vision_note": "Expected USD and Gold reaction."}'
     )
 
     roles = [
@@ -393,7 +503,7 @@ def analyze_fundamental_news_mix(events_text, spot, h1_bias, m5_bias, macro_ctx=
         ]
         for fut in futs:
             try:
-                results.append(fut.result(timeout=10))
+                results.append(fut.result(timeout=11))
             except Exception:
                 pass
 
