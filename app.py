@@ -1219,6 +1219,45 @@ def api_chat():
         ctx = f"Symbol={sym_key}, MT5=OFFLINE ({err or 'waiting for data'})"
 
     ai_warn = ""
+    if model_choice.lower() in ("consensus-6", "consensus"):
+        try:
+            from ai_market_mix import analyze_market_mix
+            spot_val = float(bid if bid is not None else (ask if ask is not None else 0.0))
+            h1_lbl = str(latest.get("h1_bias") or latest.get("signal") or "NEUTRAL")
+            tf_lbl = str(data.get("timeframe") or "H1")
+            adx_val = float(latest.get("adx") or 0.0)
+            rsi_val = float(latest.get("rsi") or 50.0)
+            low_val = float(lo_60 if lo_60 is not None else spot_val)
+            high_val = float(hi_60 if hi_60 is not None else spot_val)
+
+            mix_res = analyze_market_mix(
+                model_id="consensus-6",
+                image_b64="",
+                image_mime="image/png",
+                sym=sym_key,
+                tf_label=tf_lbl,
+                spot=spot_val,
+                h1_label=h1_lbl,
+                h1_adx=adx_val,
+                h1_rsi=rsi_val,
+                recent_low=low_val,
+                recent_high=high_val,
+                indicators_ctx=ctx,
+                fast_mode=True,
+            )
+            if isinstance(mix_res, dict):
+                reply_txt = (
+                    mix_res.get("reply")
+                    or mix_res.get("summary")
+                    or mix_res.get("text")
+                    or str(mix_res)
+                )
+            else:
+                reply_txt = str(mix_res)
+            return jsonify({"reply": reply_txt})
+        except Exception as mix_err:
+            return jsonify({"reply": f"?? consensus-6 error: {mix_err}\n\n{ctx}"})
+
     if model_choice != "gemini":
         ai_reply, ai_err = ask_openai_compatible(model_choice, raw_q, ctx)
         if ai_reply:
