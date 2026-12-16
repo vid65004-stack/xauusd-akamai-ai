@@ -32,6 +32,8 @@ _JUNK_PATTERNS = (
     "your concise 1-sentence market analysis here",
     "1 crisp sentence on confluence & entry",
     "the user wants a json response",
+    "the user wants a compact json",
+    "return only compact json",
     "weak adx range between support and resistance; wait for breakout",
     "range consolidation",
 )
@@ -63,7 +65,7 @@ def _is_junk(s):
     low = _clean_text(s).lower()
     if not low or low in (".", "..", "...", "none", "null", "n/a"):
         return True
-    if low.startswith(("here's a thinking process", "we are given:")):
+    if low.startswith(("here's a thinking process", "we are given:", "the user wants ")):
         return True
     return any(p in low for p in _JUNK_PATTERNS)
 
@@ -124,7 +126,6 @@ def _extract_json(txt, fallback_bias="NEUTRAL"):
             "vision_note": note[:180],
         }
 
-    # Plain-text fallback if model didn't return strict JSON
     line = _clean_text(cleaned)
     if _is_junk(line) or len(line) < 12:
         return None
@@ -153,7 +154,7 @@ def _call_gemini(model_name, prompt, image_b64="", image_mime="image/png", custo
         mime = (image_mime or "image/png").split(";")[0].strip()
         parts.append({"inline_data": {"mime_type": mime, "data": raw_b64}})
 
-    candidates = ["gemini-2.5-pro", "gemini-2.5-flash"] if "pro" in model_name else ["gemini-2.5-flash"]
+    candidates = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-pro"] if "pro" in model_name else ["gemini-3.8-flash", "gemini-2.5-flash"]
     is_aq_key = key.startswith("AQ.")
 
     for cand in candidates:
@@ -183,7 +184,7 @@ def _call_gemini(model_name, prompt, image_b64="", image_mime="image/png", custo
         for url, headers in endpoints:
             try:
                 req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
-                with urllib.request.urlopen(req, timeout=(6.0 if fast_mode else 10.0)) as resp:
+                with urllib.request.urlopen(req, timeout=(6.5 if fast_mode else 11.0)) as resp:
                     body = json.loads(resp.read().decode("utf-8"))
                 c_parts = body["candidates"][0]["content"]["parts"]
                 txt = "".join(p.get("text", "") for p in c_parts if not p.get("thought"))
@@ -221,7 +222,7 @@ def _call_openai_compat(url, api_key, model_name, prompt, image_b64="", image_mi
         "max_tokens": 280 if fast_mode else 420,
     }).encode("utf-8")
 
-    timeout_sec = 5.5 if fast_mode else 10.0
+    timeout_sec = 6.0 if fast_mode else 10.0
     for attempt in range(2):
         try:
             req = urllib.request.Request(
@@ -284,6 +285,8 @@ def _run_one(model_id, prompt, image_b64, image_mime, fallback_bias, fallback_no
             custom_key=_get_env_or_main("GEMINI_FLASH_KEY"),
             fast_mode=fast_mode, fallback_bias=fallback_bias,
         )
+        if not res:
+            res, mode = _call_openrouter_free(["openrouter/free"], prompt, fast_mode=fast_mode, fallback_bias=fallback_bias)
     elif model_id == "gemini-2.5-pro":
         res = _call_gemini(
             "gemini-2.5-pro", prompt, image_b64, image_mime,
@@ -291,9 +294,7 @@ def _run_one(model_id, prompt, image_b64, image_mime, fallback_bias, fallback_no
             fast_mode=fast_mode, fallback_bias=fallback_bias,
         )
         if not res:
-            res = _call_gemini("gemini-2.5-flash", prompt, image_b64, image_mime, fast_mode=fast_mode, fallback_bias=fallback_bias)
-            if res:
-                mode = "Flash Free Fallback"
+            res, mode = _call_openrouter_free(["openrouter/free"], prompt, fast_mode=fast_mode, fallback_bias=fallback_bias)
     elif model_id == "openai-gpt":
         k_gpt = _get_env_or_main("OPENAI_API_KEY", "CHATGPT_API_KEY", "GPT_API_KEY")
         k_gh = _get_env_or_main("GITHUB_TOKEN", "GH_TOKEN")
@@ -322,20 +323,29 @@ def _run_one(model_id, prompt, image_b64, image_mime, fallback_bias, fallback_no
             fast_mode=fast_mode, fallback_bias=fallback_bias,
         )
     elif model_id == "llama-free":
-        res, mode = _call_openrouter_free(
-            ["meta-llama/llama-3.3-70b-instruct:free", "openrouter/free"], prompt,
-            custom_key=_get_env_or_main("LLAMA_API_KEY", "GROQ_API_KEY"),
-            fast_mode=fast_mode, fallback_bias=fallback_bias,
-        )
-
-    # Cross-provider fallback so models don't sit idle if one provider fails
-    if not isinstance(res, dict):
-        if model_id not in ("gemini-2.5-flash", "gemini-2.5-pro"):
-            res = _call_gemini("gemini-2.5-flash", prompt, "", "image/png", fast_mode=fast_mode, fallback_bias=fallback_bias)
+        k_llama = _get_env_or_main("LLAMA_API_KEY", "GROQ_API_KEY")
+        if k_llama and "gsk_" in k_llama:
+            res = _call_openai_compat(
+                "https://api.groq.com/openai/v1/chat/completions",
+                k_llama,
+                "llama-3.3-70b-versatile",
+                prompt,
+                fast_mode=fast_mode,
+                fallback_bias=fallback_bias,
+            )
             if res:
-                mode = "Gemini Fallback"
-        else:
-            res, mode = _call_openrouter_free(["openrouter/free"], prompt, fast_mode=fast_mode, fallback_bias=fallback_bias)
+                mode = "Groq (llama-3.3-70b-versatile)"
+        if not res:
+            res, mode = _call_openrouter_free(
+                ["openrouter/free"],
+                prompt,
+                custom_key=_get_env_or_main("LLAMA_API_KEY"),
+                fast_mode=fast_mode,
+                fallback_bias=fallback_bias,
+            )
+
+    if not isinstance(res, dict):
+        res, mode = _call_openrouter_free(["openrouter/free"], prompt, fast_mode=fast_mode, fallback_bias=fallback_bias)
 
     if not isinstance(res, dict):
         return {
@@ -364,7 +374,7 @@ def analyze_market_mix(model_id, image_b64, image_mime, sym, tf_label, spot, h1_
         model_id = "consensus-6"
 
     fallback_bias = "BULLISH" if "BULL" in h1_label.upper() else ("BEARISH" if "BEAR" in h1_label.upper() else "NEUTRAL")
-    fallback_note = f"H1 {h1_label} (ADX {h1_adx}, RSI {h1_rsi}) near ${spot:,.2f} (S ${recent_low:,.2f} / R ${recent_high:,.2f})."
+    fallback_note = f"H1 {h1_label} (ADX {h1_adx}, RSI {h1_rsi}) near ${spot:,.2f} (S ${recent_low:,.2f} / R${recent_high:,.2f})."
     has_img = bool(image_b64)
 
     learning_note = ""
@@ -384,7 +394,7 @@ def analyze_market_mix(model_id, image_b64, image_mime, sym, tf_label, spot, h1_
 
     base_prompt = (
         f"Analyze {sym} ({tf_label}) {'with chart image + live stats' if has_img else 'with live stats'}: "
-        f"Spot ${spot:,.2f}, H1 {h1_label} (ADX {h1_adx:.0f}, RSI {h1_rsi:.0f}), Support ${recent_low:,.2f}, Resistance ${recent_high:,.2f}. "
+        f"Spot ${spot:,.2f}, H1 {h1_label} (ADX {h1_adx:.0f}, RSI {h1_rsi:.0f}), Support ${recent_low:,.2f}, Resistance${recent_high:,.2f}. "
         + (f"Indicators: {indicators_ctx}. " if indicators_ctx else "")
         + (f"Notes: {learning_note}. " if learning_note else "")
         + "Return ONLY compact JSON with your own analysis: "
@@ -418,7 +428,7 @@ def analyze_market_mix(model_id, image_b64, image_mime, sym, tf_label, spot, h1_
         for mid, focus in roles
     }
     try:
-        for fut in as_completed(fut_map, timeout=(10.0 if fast_mode else 16.0)):
+        for fut in as_completed(fut_map, timeout=(14.0 if fast_mode else 30.0)):
             try:
                 results.append(fut.result())
             except Exception:
@@ -456,75 +466,12 @@ def analyze_market_mix(model_id, image_b64, image_mime, sym, tf_label, spot, h1_
         "chart_bias": maj,
         "pattern": f"{max(bull_v, bear_v, neut_v)}/{len(results)} Agree {maj}",
         "model_label": "6-AI Mix Consensus",
-        "vision_note": f"6-Model Vote → {bull_v} Bullish / {bear_v} Bearish / {neut_v} Neutral.",
+        "vision_note": f"6-Model Vote -> {bull_v} Bullish / {bear_v} Bearish / {neut_v} Neutral.",
         "summary": f"{max(bull_v, bear_v, neut_v)}/{len(results)} Agree {maj} ({bull_v} Bull / {bear_v} Bear / {neut_v} Neut)",
         "learning_note": learning_note,
         "fast_mode": bool(fast_mode),
         "latency_ms": latency_ms,
         "models": results,
-        "breakdown": [f"• {r['model_label']} [{r['chart_bias']}]: {r['vision_note']}" for r in results],
+        "breakdown": [f"? {r['model_label']} [{r['chart_bias']}]: {r['vision_note']}" for r in results],
     }
-    if len(_AI_MIX_FAST_CACHE) > 24:
-        _AI_MIX_FAST_CACHE.clear()
-    _AI_MIX_FAST_CACHE[cache_key] = (now_t, out_mix)
     return out_mix
-
-
-def analyze_fundamental_news_mix(events_text, spot, h1_bias, m5_bias, macro_ctx=""):
-    """
-    6-AI Fundamental Consensus for High-Impact USD News Releases (Stage 1: 10m pre-news).
-    Returns {"side": "BUY"|"SELL"|"NEUTRAL", "votes": "4/6", "summary": "..."}
-    """
-    h1_str = "Bullish" if h1_bias == 1 else ("Bearish" if h1_bias == -1 else "Neutral")
-    m5_str = "Bullish" if m5_bias == 1 else ("Bearish" if m5_bias == -1 else "Neutral")
-    fallback_side = "BULLISH" if h1_bias == 1 else ("BEARISH" if h1_bias == -1 else "NEUTRAL")
-
-    prompt = (
-        f"High-Impact USD news in 10m:\n{events_text}\n"
-        f"XAUUSD Spot: ${spot:,.2f} | H1: {h1_str} | M5: {m5_str}"
-        + (f" | Macro: {macro_ctx}" if macro_ctx else "")
-        + "\nStronger USD = Gold SELL, weaker USD = Gold BUY. Return ONLY compact JSON: "
-        '{"chart_bias": "NEUTRAL", "pattern": "Fundamental Edge", "vision_note": "Expected USD and Gold reaction."}'
-    )
-
-    roles = [
-        ("gemini-2.5-flash", "Focus on Forecast vs Previous surprise direction."),
-        ("gemini-2.5-pro", "Focus on Fed rate/inflation & USD macro impact on Gold."),
-        ("openai-gpt", "Focus on consensus market reaction & whipsaw risk."),
-        ("deepseek-free", "Focus on probability & asymmetric risk at release."),
-        ("qwen-free", "Focus on institutional liquidity & news reaction."),
-        ("llama-free", "Focus on USD macro surprise & Gold session flow."),
-    ]
-    results = []
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        futs = [
-            ex.submit(_run_one, mid, prompt + " " + focus, "", "image/png", fallback_side, f"USD News fundamental check at ${spot:,.2f}.")
-            for mid, focus in roles
-        ]
-        for fut in futs:
-            try:
-                results.append(fut.result(timeout=11))
-            except Exception:
-                pass
-
-    bull_v = sum(1 for r in results if r["chart_bias"] == "BULLISH")
-    bear_v = sum(1 for r in results if r["chart_bias"] == "BEARISH")
-    needed = max(2, (len(results) // 2) + 1) if results else 4
-    if bull_v > bear_v and bull_v >= needed:
-        side = "BUY"
-        agree = bull_v
-    elif bear_v > bull_v and bear_v >= needed:
-        side = "SELL"
-        agree = bear_v
-    else:
-        side = "NEUTRAL"
-        agree = max(bull_v, bear_v)
-
-    return {
-        "side": side,
-        "votes": f"{agree}/{len(results)}",
-        "bull": bull_v,
-        "bear": bear_v,
-        "summary": f"6-AI Fundamental Vote: {bull_v} BUY / {bear_v} SELL",
-        "models": results,
-    }
