@@ -79,6 +79,24 @@ def _build_sample_kwargs(func: Any, model_id: str = "consensus-6") -> Dict[str, 
     return kwargs
 
 
+def _extract_model_note(item: Dict[str, Any]) -> str:
+    for field in (
+        "note",
+        "reason",
+        "reasoning",
+        "vision_note",
+        "analysis",
+        "comment",
+        "summary",
+        "message",
+        "content",
+    ):
+        val = item.get(field)
+        if isinstance(val, str) and val.strip():
+            return " ".join(val.strip().split())
+    return ""
+
+
 def _print_models_breakdown(result: Any) -> None:
     if not isinstance(result, dict):
         return
@@ -89,10 +107,24 @@ def _print_models_breakdown(result: Any) -> None:
     print(f"\n=== 3. INDIVIDUAL AI MODELS BREAKDOWN ({len(models_list)} items) ===")
     for idx, item in enumerate(models_list, start=1):
         if isinstance(item, dict):
-            label = item.get("model_label") or item.get("model") or item.get("id") or f"Model #{idx}"
-            bias = item.get("bias") or item.get("vote") or item.get("direction") or item.get("verdict") or ""
+            label = (
+                item.get("model_label")
+                or item.get("name")
+                or item.get("model")
+                or item.get("id")
+                or f"Model #{idx}"
+            )
+            bias = (
+                item.get("bias")
+                or item.get("chart_bias")
+                or item.get("vote")
+                or item.get("direction")
+                or item.get("verdict")
+                or ""
+            )
             status = item.get("status") or ("ERROR" if item.get("error") else "OK")
             latency = item.get("latency_ms")
+
             extra = []
             if bias:
                 extra.append(f"bias={bias}")
@@ -100,12 +132,13 @@ def _print_models_breakdown(result: Any) -> None:
                 extra.append(f"{latency}ms")
             if item.get("error"):
                 extra.append(f"err={item.get('error')}")
-            note = item.get("note") or item.get("reason") or item.get("summary") or ""
+
+            note = _extract_model_note(item)
             meta_str = f" ({', '.join(extra)})" if extra else ""
-            note_str = f" -> {str(note)[:120]}" if note else ""
+            note_str = f"\n       Reason/Note: {note[:220]}{'...' if len(note) > 220 else ''}" if note else ""
             print(f"  {idx}. [{status}] {label}{meta_str}{note_str}")
         else:
-            print(f"  {idx}. {str(item)[:160]}")
+            print(f"  {idx}. {str(item)[:200]}")
 
 
 def run_6_ai_health_check() -> None:
