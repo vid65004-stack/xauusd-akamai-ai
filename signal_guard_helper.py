@@ -18,6 +18,51 @@ class SignalAuditResult:
     clean_summary: str
 
 
+def calculate_xauusd_lot_size(
+    balance: float,
+    risk_percent: float,
+    entry_price: float,
+    stop_loss: float,
+    min_lot: float = 0.01,
+    lot_step: float = 0.01,
+) -> Dict:
+    """
+    Calculates XAUUSD position size based on account balance, risk %, and SL distance in USD.
+    Assumes standard contract size (~$100 per $1.00 move per 1.00 lot).
+    """
+    sl_distance_usd = round(abs(entry_price - stop_loss), 2)
+    risk_amount_usd = round(balance * (risk_percent / 100.0), 2)
+
+    if sl_distance_usd <= 0 or risk_amount_usd <= 0:
+        return {
+            "balance": balance,
+            "risk_percent": risk_percent,
+            "risk_amount_usd": risk_amount_usd,
+            "sl_distance_usd": sl_distance_usd,
+            "raw_lot": 0.0,
+            "recommended_lot": 0.0,
+            "actual_risk_usd": 0.0,
+            "within_risk_budget": False,
+            "note": "Invalid SL distance or risk amount.",
+        }
+
+    raw_lot = risk_amount_usd / (sl_distance_usd * 100.0)
+    steps = int(raw_lot / lot_step)
+    recommended_lot = round(max(min_lot if raw_lot >= min_lot else 0.0, steps * lot_step), 2)
+    actual_risk_usd = round(recommended_lot * sl_distance_usd * 100.0, 2)
+
+    return {
+        "balance": balance,
+        "risk_percent": risk_percent,
+        "risk_amount_usd": risk_amount_usd,
+        "sl_distance_usd": sl_distance_usd,
+        "raw_lot": round(raw_lot, 4),
+        "recommended_lot": recommended_lot,
+        "actual_risk_usd": actual_risk_usd,
+        "within_risk_budget": actual_risk_usd <= risk_amount_usd,
+    }
+
+
 def evaluate_signal_setup(
     side: str,
     spot: float,
@@ -33,10 +78,12 @@ def evaluate_signal_setup(
     total_ai: int = 6,
     win_rate_side: Optional[float] = None,
     min_rr: float = 1.2,
+    account_balance: Optional[float] = None,
+    risk_percent: float = 1.0,
 ) -> Dict:
     """
     Standalone non-destructive signal quality & risk-reward guard for XAUUSD setups.
-    Does not touch app.py or existing engine files.
+    Includes optional risk-based Lot Size calculation.
     """
     side_clean = side.strip().upper()
     entry_mid = round((entry_low + entry_high) / 2.0, 2)
@@ -90,7 +137,6 @@ def evaluate_signal_setup(
                 f"WIDE SL: Current SL distance (${risk_usd:,.2f}) exceeds 3.5x ATR (${atr14 * 3.5:,.2f})."
             )
 
-    # Quality grading
     if risk_usd <= 0 or rr_tp1 < 0.75:
         grade = "C (High Risk / Low R:R)"
     elif rr_tp1 < min_rr or len(warnings) >= 2:
@@ -100,10 +146,21 @@ def evaluate_signal_setup(
     else:
         grade = "A (Aligned Setup)"
 
+    lot_info: Optional[Dict] = None
+    lot_text = ""
+    if account_balance is not None and account_balance > 0:
+        lot_info = calculate_xauusd_lot_size(
+            balance=account_balance,
+            risk_percent=risk_percent,
+            entry_price=entry_mid,
+            stop_loss=stop_loss,
+        )
+        lot_text = f" | Lot ({risk_percent:.1f}%): {lot_info['recommended_lot']:.2f}"
+
     wr_text = f" | Historical {side_clean} WR: {win_rate_side:.1f}%" if win_rate_side is not None else ""
     clean_summary = (
         f"{total_ai}-AI Consensus: {side_clean} ({agree_count}/{total_ai} Aligned){wr_text} | "
-        f"Entry Mid: ${entry_mid:,.2f} | Risk: ${risk_usd:,.2f} | R:R TP1 1:{rr_tp1:.2f} | Grade: {grade}"
+        f"Entry Mid: ${entry_mid:,.2f} | Risk: ${risk_usd:,.2f} | R:R TP1 1:{rr_tp1:.2f}{lot_text} | Grade: {grade}"
     )
 
     result = SignalAuditResult(
@@ -120,11 +177,12 @@ def evaluate_signal_setup(
         warnings=warnings,
         clean_summary=clean_summary,
     )
-    return result.__dict__
+    payload = result.__dict__
+    payload["lot_sizing"] = lot_info
+    return payload
 
 
 if __name__ == "__main__":
-    # Quick verification using the exact numbers from the screenshot
     sample = evaluate_signal_setup(
         side="SELL",
         spot=3627.92,
@@ -139,7 +197,11 @@ if __name__ == "__main__":
         agree_count=6,
         total_ai=6,
         win_rate_side=75.9,
+        account_balance=1000.0,
+        risk_percent=1.0,
     )
     print(sample["clean_summary"])
+    if sample["lot_sizing"]:
+        print("Lot Sizing:", sample["lot_sizing"])
     for w in sample["warnings"]:
         print("-", w)
