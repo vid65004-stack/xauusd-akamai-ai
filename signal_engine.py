@@ -597,3 +597,196 @@ def apply_chart_filter_to_signal(signal_data: dict, current_price: float, range_
         min_score=min_score,
     )
     return bool(res.get("passed", False)), res
+
+
+# === APPEND ONLY: Trend Guard + Anti-Duplicate + Loss-Streak wrapper for evaluate() ===
+# Paste this block at the very END of signal_engine.py (after apply_chart_filter_to_signal).
+# No existing line is changed. It re-binds the module-level name `evaluate`,
+# so app.py needs no edit. Any error inside the guards fails open (the original
+# result is returned), so the guards can never crash the engine.
+import threading as _threading
+import time as _time
+from dataclasses import dataclass as _dataclass
+
+
+@_dataclass
+class GuardConfig:
+    enabled: bool = True              # master switch: GUARD.enabled = False to turn everything off
+    # 1) Trend guard: do not fade a trend (no SELL in a rally, no BUY in a dump)
+    trend_guard: bool = True
+    trend_ema: int = 100              # EMA (on the candles given to evaluate; app.py gives M5) used as the local trend
+    slope_bars: int = 30              # bars used to measure the EMA slope
+    slope_atr: float = 0.5            # EMA must have moved >= 0.5 x ATR over slope_bars
+    impulse_bars: int = 20            # fresh impulse window
+    impulse_atr: float = 4.0          # move >= 4 x ATR in impulse_bars = do not fade it
+    m5_ema: int = 21                  # SELL needs 2nd-timeframe close < EMA21, BUY needs > EMA21 (the m5= argument; app.py passes M15)
+    # 2) Anti-duplicate / anti-spam (independent of last_signal_ts and news_mode)
+    dedupe: bool = True
+    same_side_gap_sec: int = 900      # min 15 min between two signals of the same side
+    opp_side_gap_sec: int = 300       # min 5 min before flipping side
+    max_per_hour: int = 4             # hard cap on signals per rolling hour
+    # 3) Loss-streak breaker (shadow-tracks every issued signal against SL / TP1)
+    streak_breaker: bool = True
+    streak_limit: int = 2             # this many SL in a row on one side ...
+    streak_pause_sec: int = 900       # ... pauses that side for 15 min
+    track_max_bars: int = 90          # give up tracking a signal after 90 M1 bars
+
+
+GUARD = GuardConfig()
+_GUARD_LOCK = _threading.Lock()
+_GUARD_STATE = {
+    "issued": [],                              # [(ts, side)]
+    "pending": [],                             # shadow trades waiting for SL / TP1
+    "streak": {"BUY": 0, "SELL": 0},
+    "pause": {"BUY": 0, "SELL": 0},
+}
+_evaluate_unguarded = evaluate                 # keep the original engine untouched
+
+
+def _g_now(m1):
+    t = m1.get("time") if isinstance(m1, dict) else None
+    if isinstance(t, (list, tuple)):
+        t = t[-1] if t else None
+    try:
+        return int(t) if t is not None else int(_time.time())
+    except Exception:
+        return int(_time.time())
+
+
+def _g_period(m1):
+    """Seconds per bar of the candles fed to evaluate() (app.py feeds M5 = 300; M1 = 60)."""
+    try:
+        t = m1.get("time_list")
+        if t and len(t) >= 3:
+            diffs = [int(t[i] - t[i - 1]) for i in range(max(1, len(t) - 5), len(t))]
+            diffs = [d for d in diffs if d > 0]
+            if diffs:
+                return min(diffs)
+    except Exception:
+        pass
+    return 60
+
+
+def _g_trend_block(side, c, a, m5, cfg):
+    """Return a reason string if this signal fades a trend, else None."""
+    if a <= 0:
+        return None
+    n = len(c)
+    ema_len = min(cfg.trend_ema, n - cfg.slope_bars - 2)
+    if ema_len >= 20:
+        e = ema(c, ema_len)
+        slope = e[-1] - e[-1 - cfg.slope_bars]
+        if side == "SELL" and c[-1] > e[-1] and slope >= cfg.slope_atr * a:
+            return f"price above rising EMA{ema_len} (slope +{slope:.2f})"
+        if side == "BUY" and c[-1] < e[-1] and slope <= -cfg.slope_atr * a:
+            return f"price below falling EMA{ema_len} (slope {slope:.2f})"
+    if n > cfg.impulse_bars + 1:
+        move = c[-1] - c[-1 - cfg.impulse_bars]
+        if side == "SELL" and move >= cfg.impulse_atr * a:
+            return f"fresh up-impulse +{move:.2f} in {cfg.impulse_bars} bars"
+        if side == "BUY" and move <= -cfg.impulse_atr * a:
+            return f"fresh down-impulse {move:.2f} in {cfg.impulse_bars} bars"
+    if isinstance(m5, dict) and m5.get("close") and len(m5["close"]) > cfg.m5_ema + 5:
+        mc = m5["close"]
+        me = ema(mc, cfg.m5_ema)[-1]
+        if side == "SELL" and mc[-1] > me:
+            return f"2nd-timeframe close above EMA{cfg.m5_ema}"
+        if side == "BUY" and mc[-1] < me:
+            return f"2nd-timeframe close below EMA{cfg.m5_ema}"
+    return None
+
+
+def _g_dedupe_block(side, now, cfg):
+    st = _GUARD_STATE
+    st["issued"] = [(t, sd) for (t, sd) in st["issued"] if now - t < 7200]
+    for t, sd in st["issued"]:
+        gap = cfg.same_side_gap_sec if sd == side else cfg.opp_side_gap_sec
+        if 0 <= now - t < gap:
+            return f"duplicate guard, last {sd} was {int(now - t)}s ago (min gap {gap}s)"
+    recent = sum(1 for t, _ in st["issued"] if 0 <= now - t < 3600)
+    if recent >= cfg.max_per_hour:
+        return f"max {cfg.max_per_hour} signals per hour reached"
+    return None
+
+
+def _g_settle(now, h, l, cfg):
+    """Resolve shadow trades. If SL and TP1 are both inside one bar, count SL (conservative)."""
+    st = _GUARD_STATE
+    still = []
+    for p in st["pending"]:
+        k = int((now - p["ts"]) // p.get("period", 60))   # bars closed after the signal bar
+        if k <= 0:
+            still.append(p)
+            continue
+        k = min(k, len(h))
+        outcome = None
+        for bh, bl in zip(h[-k:], l[-k:]):
+            if p["side"] == "SELL":
+                sl_hit, tp_hit = bh >= p["sl"], bl <= p["tp1"]
+            else:
+                sl_hit, tp_hit = bl <= p["sl"], bh >= p["tp1"]
+            if sl_hit:
+                outcome = "SL"
+                break
+            if tp_hit:
+                outcome = "TP"
+                break
+        if outcome is None:
+            if k < cfg.track_max_bars:
+                still.append(p)
+            continue
+        side = p["side"]
+        if outcome == "SL":
+            st["streak"][side] += 1
+            if st["streak"][side] >= cfg.streak_limit:
+                st["pause"][side] = now + cfg.streak_pause_sec
+                st["streak"][side] = 0
+        else:
+            st["streak"][side] = 0
+    st["pending"] = still
+
+
+def _g_wait(res, side, why):
+    out = dict(res)
+    out["signal"] = "WAIT"
+    out["blocked_signal"] = side
+    out["reason"] = f"Guard blocked {side}: {why}."
+    return out
+
+
+def evaluate(m1, htf, s, last_signal_ts=None, news_mode=False, m5=None, spread=None):
+    res = _evaluate_unguarded(m1, htf, s, last_signal_ts=last_signal_ts,
+                              news_mode=news_mode, m5=m5, spread=spread)
+    cfg = GUARD
+    try:
+        if not cfg.enabled:
+            return res
+        h, l, c = m1["high"], m1["low"], m1["close"]
+        now = _g_now(m1)
+        with _GUARD_LOCK:
+            st = _GUARD_STATE
+            if cfg.streak_breaker:
+                _g_settle(now, h, l, cfg)
+            side = res.get("signal")
+            if side not in ("BUY", "SELL"):
+                return res
+            a = float(res.get("atr") or 0.0)
+            why = None
+            if cfg.trend_guard:
+                why = _g_trend_block(side, c, a, m5, cfg)
+            if why is None and cfg.streak_breaker and now < st["pause"][side]:
+                mins = int((st["pause"][side] - now) // 60) + 1
+                why = f"{side} paused {mins} more min after {cfg.streak_limit} SL in a row"
+            if why is None and cfg.dedupe:
+                why = _g_dedupe_block(side, now, cfg)
+            if why is not None:
+                return _g_wait(res, side, why)
+            st["issued"].append((now, side))
+            if cfg.streak_breaker:
+                lv = levels(side, c[-1], a, s, 2)
+                st["pending"].append({"ts": now, "side": side, "sl": lv["sl"], "tp1": lv["tp1"],
+                                      "period": _g_period(m1)})
+            return res
+    except Exception:
+        return res
+# === END APPEND ===
