@@ -1,207 +1,94 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+
+ICT_TZ = timezone(timedelta(hours=7))
 
 
 @dataclass
-class SignalAuditResult:
+class GuardConfig:
+    cooldown_seconds: int = 300          # រង់ចាំ 5 នាទី សម្រាប់ទិសដៅដដែល
+    min_price_distance: float = 3.0      # តម្លៃត្រូវឃ្លាតយ៉ាងហោច $3.00
+    block_same_candle: bool = True       # មិនឱ្យចេញជាន់ក្នុង candle ដដែល
+    enable_htf_filter: bool = True       # ទប់ស្កាត់ SELL ពេល HTF bullish បើគ្មាន bearish CHoCH/BoS
+
+
+@dataclass
+class _SentSignal:
     side: str
-    spot: float
-    entry_mid: float
-    pullback_delta: float
-    risk_usd: float
-    reward_tp1_usd: float
-    rr_tp1: float
-    rr_tp2: float
-    quality_grade: str
-    atr_recommended_sl: Optional[float]
-    warnings: List[str]
-    clean_summary: str
+    entry: float
+    time: datetime
+    candle_id: Optional[str]
 
 
-def calculate_xauusd_lot_size(
-    balance: float,
-    risk_percent: float,
-    entry_price: float,
-    stop_loss: float,
-    min_lot: float = 0.01,
-    lot_step: float = 0.01,
-) -> Dict:
-    """
-    Calculates XAUUSD position size based on account balance, risk %, and SL distance in USD.
-    Assumes standard contract size (~$100 per $1.00 move per 1.00 lot).
-    """
-    sl_distance_usd = round(abs(entry_price - stop_loss), 2)
-    risk_amount_usd = round(balance * (risk_percent / 100.0), 2)
+class SignalGuardManager:
+    def __init__(self, config: Optional[GuardConfig] = None) -> None:
+        self.cfg = config or GuardConfig()
+        self._signals: List[_SentSignal] = []
 
-    if sl_distance_usd <= 0 or risk_amount_usd <= 0:
-        return {
-            "balance": balance,
-            "risk_percent": risk_percent,
-            "risk_amount_usd": risk_amount_usd,
-            "sl_distance_usd": sl_distance_usd,
-            "raw_lot": 0.0,
-            "recommended_lot": 0.0,
-            "actual_risk_usd": 0.0,
-            "within_risk_budget": False,
-            "note": "Invalid SL distance or risk amount.",
-        }
+    @staticmethod
+    def _now(dt: Optional[datetime] = None) -> datetime:
+        cur = dt or datetime.now(ICT_TZ)
+        return cur.astimezone(ICT_TZ) if cur.tzinfo else cur.replace(tzinfo=ICT_TZ)
 
-    raw_lot = risk_amount_usd / (sl_distance_usd * 100.0)
-    steps = int(raw_lot / lot_step)
-    recommended_lot = round(max(min_lot if raw_lot >= min_lot else 0.0, steps * lot_step), 2)
-    actual_risk_usd = round(recommended_lot * sl_distance_usd * 100.0, 2)
+    def check_signal(
+        self,
+        side: str,
+        entry: float,
+        htf: Optional[Dict[str, Any]] = None,
+        candle_id: Optional[str] = None,
+        dt: Optional[datetime] = None,
+    ) -> Tuple[bool, str]:
+        now = self._now(dt)
+        side = side.strip().upper()
+        entry = float(entry)
 
-    return {
-        "balance": balance,
-        "risk_percent": risk_percent,
-        "risk_amount_usd": risk_amount_usd,
-        "sl_distance_usd": sl_distance_usd,
-        "raw_lot": round(raw_lot, 4),
-        "recommended_lot": recommended_lot,
-        "actual_risk_usd": actual_risk_usd,
-        "within_risk_budget": actual_risk_usd <= risk_amount_usd,
-    }
+        # 1. ការពារសញ្ញាជាន់គ្នា (ទិសដៅដដែល)
+        for prev in reversed(self._signals):
+            if prev.side != side:
+                continue
+            if self.cfg.block_same_candle and candle_id and prev.candle_id == candle_id:
+                return False, f"Same candle {side}"
+            diff_sec = (now - prev.time).total_seconds()
+            if diff_sec < self.cfg.cooldown_seconds:
+                return False, f"Cooldown {int(self.cfg.cooldown_seconds - diff_sec)}s left"
+            if abs(entry - prev.entry) < self.cfg.min_price_distance:
+                return False, f"Price too close (< ${self.cfg.min_price_distance:.2f})"
+            break
 
+        # 2. ទប់ស្កាត់ SELL ពេល HTF កំពុងឡើងខ្លាំង (bullish)
+        if self.cfg.enable_htf_filter and isinstance(htf, dict):
+            trend = str(htf.get("trend", "")).lower()
+            if side == "SELL" and (trend == "bullish" or htf.get("strong_bullish")):
+                if not htf.get("bearish_choch_or_bos", False):
+                    return False, "HTF bullish -> block SELL (no bearish CHoCH/BoS)"
+            if side == "BUY" and (trend == "bearish" or htf.get("strong_bearish")):
+                if not htf.get("bullish_choch_or_bos", False):
+                    return False, "HTF bearish -> block BUY (no bullish CHoCH/BoS)"
 
-def evaluate_signal_setup(
-    side: str,
-    spot: float,
-    entry_low: float,
-    entry_high: float,
-    stop_loss: float,
-    tp1: float,
-    tp2: Optional[float] = None,
-    atr14: Optional[float] = None,
-    adx: Optional[float] = None,
-    volume_ratio: Optional[float] = None,
-    agree_count: int = 6,
-    total_ai: int = 6,
-    win_rate_side: Optional[float] = None,
-    min_rr: float = 1.2,
-    account_balance: Optional[float] = None,
-    risk_percent: float = 1.0,
-) -> Dict:
-    """
-    Standalone non-destructive signal quality & risk-reward guard for XAUUSD setups.
-    Includes optional risk-based Lot Size calculation.
-    """
-    side_clean = side.strip().upper()
-    entry_mid = round((entry_low + entry_high) / 2.0, 2)
-    warnings: List[str] = []
-
-    if side_clean == "SELL":
-        risk_usd = round(stop_loss - entry_mid, 2)
-        reward_tp1_usd = round(entry_mid - tp1, 2)
-        reward_tp2_usd = round(entry_mid - tp2, 2) if tp2 is not None else 0.0
-        pullback_delta = round(entry_mid - spot, 2)
-        if spot < entry_low:
-            warnings.append(
-                f"WAIT PULLBACK: Live spot (${spot:,.2f}) is ${entry_low - spot:,.2f} below SELL zone (${entry_low:,.2f}–${entry_high:,.2f}). Do not market sell."
-            )
-    else:
-        risk_usd = round(entry_mid - stop_loss, 2)
-        reward_tp1_usd = round(tp1 - entry_mid, 2)
-        reward_tp2_usd = round(tp2 - entry_mid, 2) if tp2 is not None else 0.0
-        pullback_delta = round(spot - entry_mid, 2)
-        if spot > entry_high:
-            warnings.append(
-                f"WAIT PULLBACK: Live spot (${spot:,.2f}) is ${spot - entry_high:,.2f} above BUY zone (${entry_low:,.2f}–${entry_high:,.2f}). Do not market buy."
-            )
-
-    rr_tp1 = round(reward_tp1_usd / risk_usd, 2) if risk_usd > 0 else 0.0
-    rr_tp2 = round(reward_tp2_usd / risk_usd, 2) if (risk_usd > 0 and tp2 is not None) else 0.0
-
-    if risk_usd <= 0:
-        warnings.append("INVALID SL: Stop Loss is on the wrong side of Entry Zone.")
-    elif rr_tp1 < min_rr:
-        warnings.append(
-            f"LOW R:R (1:{rr_tp1:.2f} to TP1): Risk ${risk_usd:,.2f} vs Reward ${reward_tp1_usd:,.2f}. Consider partial close at TP1 and holding for TP2 (1:{rr_tp2:.2f})."
-        )
-
-    if adx is not None and volume_ratio is not None:
-        if adx >= 55 and volume_ratio < 0.5:
-            warnings.append(
-                f"EXHAUSTION RISK: ADX is extreme ({adx:.0f}) while volume is low ({volume_ratio:.2f}x avg). High chance of Killzone fakeout."
-            )
-
-    atr_recommended_sl: Optional[float] = None
-    if atr14 is not None and atr14 > 0:
-        atr_sl_dist = round(atr14 * 2.0, 2)
-        atr_recommended_sl = (
-            round(entry_mid + atr_sl_dist, 2)
-            if side_clean == "SELL"
-            else round(entry_mid - atr_sl_dist, 2)
-        )
-        if risk_usd > atr14 * 3.5:
-            warnings.append(
-                f"WIDE SL: Current SL distance (${risk_usd:,.2f}) exceeds 3.5x ATR (${atr14 * 3.5:,.2f})."
-            )
-
-    if risk_usd <= 0 or rr_tp1 < 0.75:
-        grade = "C (High Risk / Low R:R)"
-    elif rr_tp1 < min_rr or len(warnings) >= 2:
-        grade = "B (Wait Pullback / Tight R:R)"
-    elif agree_count == total_ai and rr_tp1 >= min_rr:
-        grade = "A+ (Institutional Sniper)"
-    else:
-        grade = "A (Aligned Setup)"
-
-    lot_info: Optional[Dict] = None
-    lot_text = ""
-    if account_balance is not None and account_balance > 0:
-        lot_info = calculate_xauusd_lot_size(
-            balance=account_balance,
-            risk_percent=risk_percent,
-            entry_price=entry_mid,
-            stop_loss=stop_loss,
-        )
-        lot_text = f" | Lot ({risk_percent:.1f}%): {lot_info['recommended_lot']:.2f}"
-
-    wr_text = f" | Historical {side_clean} WR: {win_rate_side:.1f}%" if win_rate_side is not None else ""
-    clean_summary = (
-        f"{total_ai}-AI Consensus: {side_clean} ({agree_count}/{total_ai} Aligned){wr_text} | "
-        f"Entry Mid: ${entry_mid:,.2f} | Risk: ${risk_usd:,.2f} | R:R TP1 1:{rr_tp1:.2f}{lot_text} | Grade: {grade}"
-    )
-
-    result = SignalAuditResult(
-        side=side_clean,
-        spot=spot,
-        entry_mid=entry_mid,
-        pullback_delta=pullback_delta,
-        risk_usd=risk_usd,
-        reward_tp1_usd=reward_tp1_usd,
-        rr_tp1=rr_tp1,
-        rr_tp2=rr_tp2,
-        quality_grade=grade,
-        atr_recommended_sl=atr_recommended_sl,
-        warnings=warnings,
-        clean_summary=clean_summary,
-    )
-    payload = result.__dict__
-    payload["lot_sizing"] = lot_info
-    return payload
+        self._signals.append(_SentSignal(side, entry, now, candle_id))
+        return True, "ALLOWED"
 
 
-if __name__ == "__main__":
-    sample = evaluate_signal_setup(
-        side="SELL",
-        spot=3627.92,
-        entry_low=3633.09,
-        entry_high=3636.37,
-        stop_loss=3651.12,
-        tp1=3624.73,
-        tp2=3619.73,
-        atr14=4.8,
-        adx=76,
-        volume_ratio=0.43,
-        agree_count=6,
-        total_ai=6,
-        win_rate_side=75.9,
-        account_balance=1000.0,
-        risk_percent=1.0,
-    )
-    print(sample["clean_summary"])
-    if sample["lot_sizing"]:
-        print("Lot Sizing:", sample["lot_sizing"])
-    for w in sample["warnings"]:
-        print("-", w)
+GUARD = SignalGuardManager()
+
+
+def filter_signal(
+    signal: Dict[str, Any],
+    htf: Optional[Dict[str, Any]] = None,
+    candle_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    out = dict(signal)
+    side = str(out.get("side") or out.get("direction") or "").upper()
+    if side not in ("BUY", "SELL"):
+        out["allowed"] = True
+        return out
+
+    entry = float(out.get("entry") if out.get("entry") is not None else out.get("price", 0.0))
+    ok, reason = GUARD.check_signal(side=side, entry=entry, htf=htf, candle_id=candle_id)
+    out["allowed"] = ok
+    out["guard_reason"] = reason
+    return out

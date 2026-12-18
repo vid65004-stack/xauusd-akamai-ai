@@ -1,20 +1,12 @@
 """
-AKAMAI AI SIGNAL — Chart Analysis Limit Auto-Trader (XAUUSD Gold Only)
-======================================================================
+AKAMAI AI SIGNAL — Per-Symbol Hybrid Limit + Signal Auto-Trader (XAUUSD & BTCUSD)
+================================================================================
 Runs on Windows PC / Windows VPS alongside MetaTrader 5 Desktop.
-Works with ANY MT5 Broker (CXM Direct, Exness, XM, ICMarkets, FBS, HFM, etc.).
-
-Rules configured:
-1. ONLY trades XAUUSD (Gold) — BTC and all other symbols are excluded.
-2. 100% Synced with Web Chart Analysis (/api/analyze_charts_pro — M15 + H1 6-AI Fast Deep).
-   - Sends exact M15/H1 parameters matching the web dashboard.
-   - Requires >= 4/6 AI consensus and valid Entry Zone (entry_low .. entry_high).
-   - Watches REAL LIVE MT5 Bid/Ask ticks every 2 seconds and enters when price touches Zone.
-3. One-Direction & Conflict Guard:
-   - Never opens a second or opposite trade while any XAUUSD position/pending order is open.
-   - Blocks immediate direction flips (BUY <-> SELL) within 15 minutes of last trade.
-   - Spread protection + Anti-SL-Streak (12m order cooldown, 15m post-SL pause, $4 zone dedupe).
-4. Configured: DRY_RUN = False, LOT_SIZE = 0.03, MAX_OPEN_TRADES = 1.
+Allows configuring Immediate Signal vs Limit Zone rules separately per symbol:
+  - "LIMIT"  : Always waits for live Bid/Ask to touch Entry Zone [entry_low .. entry_high]
+  - "SIGNAL" : Enters immediately on valid AI signal without waiting for limit zone
+  - "HYBRID" : Enters immediately if order_type is MARKET/INSTANT/NOW & conf >= min_confidence;
+               otherwise watches Entry Zone for Limit pullback
 """
 import json
 import os
@@ -40,24 +32,81 @@ MT5_PATH = os.getenv("MT5_PATH", "")
 
 # Safety & Risk Settings
 DRY_RUN = False                 # Live mode enabled; set True to test without real orders
-LOT_SIZE = 0.03                 # Configured lot size for XAUUSD
-MAX_OPEN_TRADES = 1             # Max 1 simultaneous open trade (XAUUSD only)
-ALLOWED_SYMBOLS = ["XAUUSD"]    # ONLY Gold (XAUUSD)
-PRIMARY_TF = "M15"              # Synced 100% with Web Chart Analyzer M15
-HTF_BIAS = "H1"                 # Macro trend timeframe
-MIN_AI_AGREE = 4                # Require at least 4/6 AI models aligned
-MAX_SPREAD_POINTS = 65          # Skip entry if broker spread spikes above 65 points ($0.65)
+MAX_OPEN_TRADES = 1             # Max 1 simultaneous open trade across allowed symbols
+ALLOWED_SYMBOLS = ["XAUUSD", "BTCUSD"]
+
+# Per-Symbol Entry Mode Configuration:
+# - mode: "LIMIT" | "SIGNAL" | "HYBRID"
+# - min_confidence: minimum AI confidence (%) required for immediate signal entry
+SYMBOL_ENTRY_CONFIG = {
+    "XAUUSD": {
+        "mode": "HYBRID",
+        "min_confidence": 65.0,
+    },
+    "BTCUSD": {
+        "mode": "LIMIT",
+        "min_confidence": 70.0,
+    },
+}
+DEFAULT_ENTRY_CONFIG = {
+    "mode": "HYBRID",
+    "min_confidence": 65.0,
+}
+
+# Separate Lot Size, Max Spread & Zone Dedupe Distance per Symbol
+SYMBOL_LOT_SIZE = {
+    "XAUUSD": 0.05,
+    "BTCUSD": 0.02,
+}
+DEFAULT_LOT_SIZE = 0.01
+
+SYMBOL_MAX_SPREAD_POINTS = {
+    "XAUUSD": 65,
+    "BTCUSD": 500,
+}
+DEFAULT_MAX_SPREAD_POINTS = 100
+
+SYMBOL_ZONE_DEDUPE_DIST = {
+    "XAUUSD": 4.0,
+    "BTCUSD": 150.0,
+}
+DEFAULT_ZONE_DEDUPE_DIST = 4.0
+
+PRIMARY_TF = "M15"
+HTF_BIAS = "H1"
+MIN_AI_AGREE = 4
 LIMIT_EXPIRY_SEC = 3600         # Cancel pending limit watch after 60 minutes if not touched
-ORDER_COOLDOWN_SEC = 720        # Anti-SL-Streak: 12 minutes cooldown between live orders
-POST_SL_COOLDOWN_SEC = 900      # Anti-SL-Streak: 15 minutes pause after an SL hit
-FLIP_COOLDOWN_SEC = 900         # One-Direction Guard: block opposite side for 15 minutes
-ZONE_DEDUPE_DIST = 4.0          # Block re-entering same side within $4.00 for 30 minutes
+ORDER_COOLDOWN_SEC = 720        # 12 minutes cooldown between live orders
+POST_SL_COOLDOWN_SEC = 900      # 15 minutes pause after an SL hit
+FLIP_COOLDOWN_SEC = 900         # Block opposite side for 15 minutes
 MAGIC_NUMBER = 20261214
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "auto_trade_executed.json")
 
 SYMBOL_ALIASES = {
     "XAUUSD": ["XAUUSD", "XAUUSDc", "XAUUSDm", "XAUUSD.c", "XAUUSD.a", "XAUUSD.pro", "XAUUSD.i", "GOLD", "GOLDc", "GOLDm"],
+    "BTCUSD": ["BTCUSD", "BTCUSDm", "BTCUSDc", "BTCUSD.c", "BTCUSD.m", "BTCUSD.pro", "#BTCUSD", "BITCOIN"],
 }
+
+
+def get_entry_config(base_sym):
+    cfg = SYMBOL_ENTRY_CONFIG.get(base_sym.upper(), DEFAULT_ENTRY_CONFIG)
+    mode = str(cfg.get("mode", "HYBRID")).upper()
+    if mode not in ("LIMIT", "SIGNAL", "HYBRID"):
+        mode = "HYBRID"
+    min_conf = float(cfg.get("min_confidence", 65.0))
+    return mode, min_conf
+
+
+def get_lot_size(base_sym):
+    return float(SYMBOL_LOT_SIZE.get(base_sym.upper(), DEFAULT_LOT_SIZE))
+
+
+def get_max_spread_points(base_sym):
+    return int(SYMBOL_MAX_SPREAD_POINTS.get(base_sym.upper(), DEFAULT_MAX_SPREAD_POINTS))
+
+
+def get_zone_dedupe_dist(base_sym):
+    return float(SYMBOL_ZONE_DEDUPE_DIST.get(base_sym.upper(), DEFAULT_ZONE_DEDUPE_DIST))
 
 
 def load_executed():
@@ -101,18 +150,45 @@ def recent_sl_cooldown_left(now):
     return 0
 
 
-def has_active_gold_exposure(positions, orders):
-    """One-Direction & Single-Exposure Guard: check any open position or pending order on Gold."""
+def has_active_exposure(positions, orders):
+    """One-Direction & Single-Exposure Guard: check any open position or pending order on XAU or BTC."""
     for p in positions:
         sym = str(getattr(p, "symbol", "")).upper()
-        if "XAU" in sym or "GOLD" in sym:
+        if any(tag in sym for tag in ("XAU", "GOLD", "BTC")):
             side = "BUY" if getattr(p, "type", 0) == 0 else "SELL"
             return True, f"Open Position ({side} {sym})"
     for o in orders:
         sym = str(getattr(o, "symbol", "")).upper()
-        if "XAU" in sym or "GOLD" in sym:
+        if any(tag in sym for tag in ("XAU", "GOLD", "BTC")):
             return True, f"Pending Order ({sym})"
     return False, ""
+
+
+def can_pass_entry_guards(now, sym, broker_sym, side, mid_px, last_order_ts, last_order_side, recent_zones):
+    """Shared guard checks for both immediate signal entries and limit-triggered entries."""
+    if (now - last_order_ts) < ORDER_COOLDOWN_SEC:
+        rem_m = max(1, int((ORDER_COOLDOWN_SEC - (now - last_order_ts) + 59) // 60))
+        print(f"[GUARD] Order Cooldown active ({rem_m}m left) — skipping {side} {broker_sym}")
+        return False
+
+    sl_rem = recent_sl_cooldown_left(now)
+    if sl_rem > 0:
+        rem_m = max(1, (sl_rem + 59) // 60)
+        print(f"[GUARD] Post-SL Cooldown active ({rem_m}m left) — skipping {side} {broker_sym}")
+        return False
+
+    if last_order_side and side != last_order_side and (now - last_order_ts) < FLIP_COOLDOWN_SEC:
+        rem_m = max(1, int((FLIP_COOLDOWN_SEC - (now - last_order_ts) + 59) // 60))
+        print(f"[GUARD] Direction Flip ({last_order_side}->{side}) blocked for {rem_m}m")
+        return False
+
+    dedupe_dist = get_zone_dedupe_dist(sym)
+    active_zones = [z for z in recent_zones if (now - z[0]) < 1800]
+    if any(z[1] == sym and z[2] == side and abs(mid_px - z[3]) < dedupe_dist for z in active_zones):
+        print(f"[GUARD] Zone Dedupe (<{dedupe_dist} on {sym}) — skipping repeat {side} @ {mid_px}")
+        return False
+
+    return True
 
 
 def connect_mt5():
@@ -149,6 +225,9 @@ def resolve_broker_symbol(base_sym):
         if base == "XAUUSD" and ("XAUUSD" in nm or "GOLD" in nm):
             mt5.symbol_select(s.name, True)
             return s.name
+        if base == "BTCUSD" and ("BTCUSD" in nm or "BTC" in nm):
+            mt5.symbol_select(s.name, True)
+            return s.name
     return None
 
 
@@ -168,7 +247,7 @@ def fetch_chart_analysis(sym):
     req = urllib.request.Request(
         url,
         data=payload,
-        headers={"Content-Type": "application/json", "User-Agent": "AKAMAI-MT5-ChartAuto/2.0"},
+        headers={"Content-Type": "application/json", "User-Agent": "AKAMAI-MT5-ChartAuto/2.2"},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=25) as resp:
@@ -176,6 +255,19 @@ def fetch_chart_analysis(sym):
     if not data.get("ok"):
         return None
     return data
+
+
+def is_immediate_signal(base_sym, order_type, conf):
+    """Per-symbol decision for immediate signal entry vs. waiting for limit zone."""
+    mode, min_conf = get_entry_config(base_sym)
+    if mode == "LIMIT":
+        return False
+    if mode == "SIGNAL":
+        return conf >= min_conf
+    ot = str(order_type or "").upper()
+    if any(tag in ot for tag in ("MARKET", "INSTANT", "NOW")):
+        return conf >= min_conf
+    return False
 
 
 def price_reached_limit(side, bid, ask, low, high, order_type):
@@ -199,17 +291,19 @@ def price_reached_limit(side, bid, ask, low, high, order_type):
     return False
 
 
-def place_mt5_order(broker_sym, side, sl, tp_val):
+def place_mt5_order(base_sym, broker_sym, side, sl, tp_val, entry_mode="LIMIT"):
     tick = mt5.symbol_info_tick(broker_sym)
     info = mt5.symbol_info(broker_sym)
     if tick is None or info is None:
         print(f"[SKIP] No live MT5 tick for {broker_sym}")
         return False
 
-    # Spread protection
+    lot_size = get_lot_size(base_sym)
+    max_spread_pts = get_max_spread_points(base_sym)
+
     spread_pts = getattr(info, "spread", 0)
-    if spread_pts and spread_pts > MAX_SPREAD_POINTS:
-        print(f"[GUARD] Spread too high ({spread_pts} pts > {MAX_SPREAD_POINTS}) — skipping {side} {broker_sym}")
+    if spread_pts and spread_pts > max_spread_pts:
+        print(f"[GUARD] Spread too high for {base_sym} ({spread_pts} pts > {max_spread_pts}) — skipping {side} {broker_sym}")
         return False
 
     order_type = mt5.ORDER_TYPE_BUY if side == "BUY" else mt5.ORDER_TYPE_SELL
@@ -218,7 +312,6 @@ def place_mt5_order(broker_sym, side, sl, tp_val):
     sl_val = round(float(sl), digits) if sl else 0.0
     tp_val = round(float(tp_val), digits) if tp_val else 0.0
 
-    # Validate SL/TP direction sanity
     if side == "BUY" and ((sl_val and sl_val >= price) or (tp_val and tp_val <= price)):
         print(f"[GUARD] Invalid BUY levels vs Ask={price}: SL={sl_val}, TP={tp_val}")
         return False
@@ -227,20 +320,20 @@ def place_mt5_order(broker_sym, side, sl, tp_val):
         return False
 
     if DRY_RUN:
-        print(f"[DRY-RUN] Limit Triggered! {side} {LOT_SIZE} lot {broker_sym} @ {price:.{digits}f} | SL={sl_val} | TP={tp_val}")
+        print(f"[DRY-RUN {entry_mode}] {side} {lot_size} lot {broker_sym} @ {price:.{digits}f} | SL={sl_val} | TP={tp_val}")
         return True
 
     req = {
         "action": mt5.TRADE_ACTION_DEAL,
         "symbol": broker_sym,
-        "volume": float(LOT_SIZE),
+        "volume": lot_size,
         "type": order_type,
         "price": price,
         "sl": sl_val,
         "tp": tp_val,
         "deviation": 30,
         "magic": MAGIC_NUMBER,
-        "comment": "AKAMAI M15 Sync",
+        "comment": f"AKAMAI {base_sym} {entry_mode[:6]}",
         "type_time": mt5.ORDER_TIME_GTC,
         "type_filling": mt5.ORDER_FILLING_IOC,
     }
@@ -249,7 +342,7 @@ def place_mt5_order(broker_sym, side, sl, tp_val):
         req["type_filling"] = mt5.ORDER_FILLING_FOK
         res = mt5.order_send(req)
     if res and res.retcode == mt5.TRADE_RETCODE_DONE:
-        print(f"[LIVE ORDER] {side} {LOT_SIZE} {broker_sym} @ {res.price} | SL={sl_val} | TP={tp_val} | Ticket #{res.order}")
+        print(f"[LIVE {entry_mode}] {side} {lot_size} {broker_sym} @ {res.price} | SL={sl_val} | TP={tp_val} | Ticket #{res.order}")
         return True
     print(f"[ORDER FAILED] retcode={getattr(res, 'retcode', None)} comment={getattr(res, 'comment', '')}")
     return False
@@ -259,30 +352,31 @@ def main():
     connect_mt5()
     executed = load_executed()
     pending_limits = {}
-    recent_zones = []      # [(ts, side, mid_price), ...]
+    recent_zones = []      # [(ts, base_sym, side, mid_price), ...]
     last_order_ts = 0.0
-    last_order_side = ""   # Track last trade direction for One-Direction Flip Guard
+    last_order_side = ""
     last_scan = 0.0
 
+    mode_summary = ", ".join(f"{s}={get_entry_config(s)[0]}(>={get_entry_config(s)[1]}%)" for s in ALLOWED_SYMBOLS)
+    lot_summary = ", ".join(f"{s}={get_lot_size(s)}" for s in ALLOWED_SYMBOLS)
+    spread_summary = ", ".join(f"{s}<={get_max_spread_points(s)}pts" for s in ALLOWED_SYMBOLS)
     print(
-        f"[CHART-AUTO] Running | TF={PRIMARY_TF}/{HTF_BIAS} | Symbols={ALLOWED_SYMBOLS} | "
-        f"DRY_RUN={DRY_RUN} | Lot={LOT_SIZE} | MinAI={MIN_AI_AGREE}/6"
+        f"[PER-SYM-AUTO] Running | TF={PRIMARY_TF}/{HTF_BIAS} | Symbols={ALLOWED_SYMBOLS} | "
+        f"DRY_RUN={DRY_RUN} | Modes=({mode_summary}) | Lots=({lot_summary}) | Spreads=({spread_summary})"
     )
 
     while True:
         try:
             now = time.time()
 
-            # Check live MT5 positions & pending orders first
             positions = mt5.positions_get() or []
             pending_orders = mt5.orders_get() or []
-            gold_busy, busy_reason = has_active_gold_exposure(positions, pending_orders)
+            active_busy, busy_reason = has_active_exposure(positions, pending_orders)
             open_count = len(positions)
 
-            # 1. Refresh Chart Analysis every CHART_REFRESH_SEC for XAUUSD only
             if (now - last_scan) >= CHART_REFRESH_SEC:
                 last_scan = now
-                if gold_busy or open_count >= MAX_OPEN_TRADES:
+                if active_busy or open_count >= MAX_OPEN_TRADES:
                     pending_limits.clear()
                     print(f"[HOLD] Active trade on MT5 ({busy_reason}) — pausing new signals until closed.")
                 else:
@@ -295,13 +389,6 @@ def main():
                             if side not in ("BUY", "SELL"):
                                 pending_limits.pop(sym, None)
                                 print(f"[SCAN {PRIMARY_TF}] {sym}: WAIT (no aligned entry)")
-                                continue
-
-                            # One-Direction Flip Guard
-                            if last_order_side and side != last_order_side and (now - last_order_ts) < FLIP_COOLDOWN_SEC:
-                                rem_m = max(1, int((FLIP_COOLDOWN_SEC - (now - last_order_ts) + 59) // 60))
-                                pending_limits.pop(sym, None)
-                                print(f"[GUARD] Direction Flip ({last_order_side}->{side}) blocked for {rem_m}m")
                                 continue
 
                             agree = int(ca.get("agree_count") or 0)
@@ -321,7 +408,6 @@ def main():
                             if e_lo is None or e_hi is None or sl is None or (tp1 is None and tp2 is None):
                                 continue
 
-                            # Smart TP: default TP2; upgrade to TP3 when confidence >= 80% or 5+/6 AI agree
                             if tp3 is not None and (conf >= 80 or agree >= 5):
                                 target_tp = float(tp3)
                                 tp_label = "TP3"
@@ -337,6 +423,33 @@ def main():
                                 print(f"[DONE] {sym} {side} zone {e_lo}-{e_hi} already executed earlier.")
                                 continue
 
+                            bsym = resolve_broker_symbol(sym)
+                            if not bsym:
+                                print(f"[WARN] MT5 symbol NOT FOUND for {sym}")
+                                continue
+
+                            mid_px = (float(e_lo) + float(e_hi)) / 2.0
+                            sym_mode, sym_min_conf = get_entry_config(sym)
+
+                            if is_immediate_signal(sym, ot, conf):
+                                if can_pass_entry_guards(now, sym, bsym, side, mid_px, last_order_ts, last_order_side, recent_zones):
+                                    print(f"[SIGNAL NOW {sym_mode}] {bsym} {side} ({ot}, {agree}/6 AI, conf={conf}%) -> {tp_label}={target_tp}")
+                                    if place_mt5_order(sym, bsym, side, float(sl), target_tp, entry_mode="SIGNAL"):
+                                        last_order_ts = now
+                                        last_order_side = side
+                                        recent_zones.append((now, sym, side, mid_px))
+                                        executed.add(key)
+                                        save_executed(executed)
+                                        pending_limits.clear()
+                                        active_busy = True
+                                        break
+                                continue
+
+                            if sym_mode == "SIGNAL":
+                                pending_limits.pop(sym, None)
+                                print(f"[SKIP SIGNAL] {sym} {side}: conf={conf}% < {sym_min_conf}% required for SIGNAL mode")
+                                continue
+
                             pending_limits[sym] = {
                                 "side": side,
                                 "low": float(e_lo),
@@ -348,18 +461,16 @@ def main():
                                 "key": key,
                                 "ts": now,
                             }
-                            bsym = resolve_broker_symbol(sym)
-                            btick = mt5.symbol_info_tick(bsym) if bsym else None
-                            px_info = f"MT5 {bsym}: Bid={btick.bid} Ask={btick.ask}" if btick else f"MT5 symbol NOT FOUND for {sym}"
+                            btick = mt5.symbol_info_tick(bsym)
+                            px_info = f"MT5 {bsym}: Bid={btick.bid} Ask={btick.ask}" if btick else f"MT5 tick unavailable for {bsym}"
                             print(
-                                f"[WATCH {PRIMARY_TF}] {sym} {side} ({ot}, {agree}/6 AI) "
+                                f"[WATCH LIMIT {sym_mode}/{PRIMARY_TF}] {sym} {side} ({ot}, {agree}/6 AI, Lot={get_lot_size(sym)}) "
                                 f"Zone: {e_lo}–{e_hi} | SL={sl} | {tp_label}={target_tp} | {px_info}"
                             )
                         except Exception as ex:
                             print(f"[WARN] Chart Analysis error ({sym}): {ex}")
 
-            # 2. Watch REAL LIVE MT5 Bid/Ask every 2s & auto-enter when Limit is reached
-            if not gold_busy and open_count < MAX_OPEN_TRADES:
+            if not active_busy and open_count < MAX_OPEN_TRADES:
                 for sym in list(pending_limits.keys()):
                     plan = pending_limits[sym]
                     if (now - plan["ts"]) > LIMIT_EXPIRY_SEC:
@@ -372,34 +483,21 @@ def main():
                     if not tick:
                         continue
                     if price_reached_limit(plan["side"], tick.bid, tick.ask, plan["low"], plan["high"], plan["order_type"]):
-                        if (now - last_order_ts) < ORDER_COOLDOWN_SEC:
-                            rem_m = max(1, int((ORDER_COOLDOWN_SEC - (now - last_order_ts) + 59) // 60))
-                            print(f"[GUARD] Order Cooldown active ({rem_m}m left) — skipping {plan['side']} {broker_sym}")
-                            pending_limits.pop(sym, None)
-                            continue
-                        sl_rem = recent_sl_cooldown_left(now)
-                        if sl_rem > 0:
-                            rem_m = max(1, (sl_rem + 59) // 60)
-                            print(f"[GUARD] Post-SL Cooldown active ({rem_m}m left) — skipping {plan['side']} {broker_sym}")
-                            pending_limits.pop(sym, None)
-                            continue
                         mid_px = (plan["low"] + plan["high"]) / 2.0
-                        recent_zones = [z for z in recent_zones if (now - z[0]) < 1800]
-                        if any(z[1] == plan["side"] and abs(mid_px - z[2]) < ZONE_DEDUPE_DIST for z in recent_zones):
-                            print(f"[GUARD] Zone Dedupe (<${ZONE_DEDUPE_DIST:.0f}) — skipping repeat {plan['side']} @ {mid_px:.2f}")
+                        if not can_pass_entry_guards(now, sym, broker_sym, plan["side"], mid_px, last_order_ts, last_order_side, recent_zones):
                             pending_limits.pop(sym, None)
                             continue
                         print(f"[HIT LIMIT] {broker_sym} Bid={tick.bid} Ask={tick.ask} reached {plan['low']}–{plan['high']}")
-                        if place_mt5_order(broker_sym, plan["side"], plan["sl"], plan["tp1"]):
+                        if place_mt5_order(sym, broker_sym, plan["side"], plan["sl"], plan["tp1"], entry_mode="LIMIT"):
                             last_order_ts = now
                             last_order_side = plan["side"]
-                            recent_zones.append((now, plan["side"], mid_px))
+                            recent_zones.append((now, sym, plan["side"], mid_px))
                             executed.add(plan["key"])
                             save_executed(executed)
                             pending_limits.clear()
                             break
         except KeyboardInterrupt:
-            print("\n[CHART-AUTO] Stopped by user.")
+            print("\n[PER-SYM-AUTO] Stopped by user.")
             break
         except Exception as exc:
             print(f"[WARN] Loop error: {exc}")
