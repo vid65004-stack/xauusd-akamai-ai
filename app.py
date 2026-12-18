@@ -20,6 +20,14 @@ from flask import Flask, jsonify, render_template, render_template_string, reque
 
 from signal_engine import Settings, atr, ema, evaluate, htf_bias, levels, lot_size
 
+# Load secrets from a local .env file when python-dotenv is installed.
+# On Render/Cloudflare the real environment variables are used instead.
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 STALE_AFTER = 90        # seconds without a good price read before signals pause
 SCAN_EVERY = 5          # seconds between checks; a signal is made once per closed bar
 
@@ -29,9 +37,9 @@ NEWS_RETRY_SEC = 360     # wait 6 minutes after HTTP 429 (FF limit: 2 req / 5 mi
 NEWS_WINDOW_SEC = 900    # +/- 15 minutes around High-Impact USD news
 NEWS_LEAN_LEAD_SEC = 600 # publish Lean 10 minutes before release
 
-# Telegram & Gemini settings
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "9014432276:AAHao7yIUpRNEF5h5LqE99DVb2cIW4Q_zO0")
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "5953851952")
+# Telegram & Gemini settings (never hardcode real keys here: use .env or environment variables)
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")  # optional: free Google AI Studio key
 AI_API_KEY = os.getenv("AI_API_KEY", "")          # optional: OpenRouter / OpenAI-compatible API key
 AI_BASE_URL = os.getenv("AI_BASE_URL", "https://openrouter.ai/api/v1/chat/completions")
@@ -1222,13 +1230,16 @@ def api_chat():
     if model_choice.lower() in ("consensus-6", "consensus"):
         try:
             from ai_market_mix import analyze_market_mix
-            spot_val = float(bid if bid is not None else (ask if ask is not None else 0.0))
-            h1_lbl = str(latest.get("h1_bias") or latest.get("signal") or "NEUTRAL")
+            px = price or {}
+            lt = latest or {}
+            bid_v, ask_v = px.get("bid"), px.get("ask")
+            spot_val = float(bid_v if bid_v is not None else (ask_v if ask_v is not None else 0.0))
+            h1_lbl = str(lt.get("h1_bias") or lt.get("signal") or "NEUTRAL")
             tf_lbl = str(data.get("timeframe") or "H1")
-            adx_val = float(latest.get("adx") or 0.0)
-            rsi_val = float(latest.get("rsi") or 50.0)
-            low_val = float(lo_60 if lo_60 is not None else spot_val)
-            high_val = float(hi_60 if hi_60 is not None else spot_val)
+            adx_val = float(lt.get("adx") or 0.0)
+            rsi_val = float(lt.get("rsi") or 50.0)
+            low_val = float(min((c["low"] for c in candles), default=spot_val))
+            high_val = float(max((c["high"] for c in candles), default=spot_val))
 
             mix_res = analyze_market_mix(
                 model_id="consensus-6",
@@ -1256,7 +1267,7 @@ def api_chat():
                 reply_txt = str(mix_res)
             return jsonify({"reply": reply_txt})
         except Exception as mix_err:
-            return jsonify({"reply": f"?? consensus-6 error: {mix_err}\n\n{ctx}"})
+            return jsonify({"reply": f"⚠️ consensus-6 error: {mix_err}\n\n{ctx}"})
 
     if model_choice != "gemini":
         ai_reply, ai_err = ask_openai_compatible(model_choice, raw_q, ctx)
