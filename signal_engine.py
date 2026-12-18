@@ -798,3 +798,66 @@ def format_analyzer_card(plan):
         lines.append(f"Warnings: {', '.join(plan['warnings'])}")
     lines.append(f"WHY: {plan['reason']}")
     return "\n".join(lines)
+def evaluate_sweep_smt_strategy(
+    side: str,
+    sweep_side: str | None = None,      # "BULLISH_SWEEP" | "BEARISH_SWEEP" | None
+    smt_pair: str | None = None,        # "XAGUSD" | "DXY" | None
+    smt_aligned: bool = False,
+    base_score: int = 70,
+) -> dict:
+    """Strategy ថ្មី: Liquidity Sweep + SMT (ប្រើជា Bonus Score មិនបិទ signal ចាស់)."""
+    side_u = (side or "").upper()
+    expected_sweep = "BULLISH_SWEEP" if side_u == "BUY" else "BEARISH_SWEEP"
+
+    sweep_hit = (sweep_side == expected_sweep)
+    score = base_score + (15 if sweep_hit else 0) + (15 if smt_aligned else 0)
+    score = min(score, 100)
+
+    grade = "A+" if score >= 85 else ("A" if score >= 70 else "WATCH")
+    line = (
+        f"Strategy [Sweep+SMT]: {grade} ({score}/100) | "
+        f"Sweep={'YES' if sweep_hit else 'NO'} | "
+        f"SMT={'YES (' + (smt_pair or 'SYNC') + ')' if smt_aligned else 'NO'}"
+    )
+
+    return {
+        "strategy": "liquidity_sweep_smt",
+        "sweep_hit": sweep_hit,
+        "smt_aligned": smt_aligned,
+        "smt_pair": smt_pair,
+        "bonus_score": score,
+        "grade": grade,
+        "card_line": line,
+    }
+def evaluate_sweep_smt_strategy(
+    side: str,
+    sweep_side: str | None = None,      # "BULLISH_SWEEP" | "BEARISH_SWEEP" | None
+    smt_pair: str | None = None,        # "XAGUSD" | "DXY" | None
+    smt_aligned: bool = False,
+    base_score: int = 70,
+) -> dict:
+    """Strategy ថ្មី: Liquidity Sweep + SMT (ប្រើជា Bonus Score មិនបិទ signal ចាស់)."""
+    side_u = (side or "").upper()
+    expected_sweep = "BULLISH_SWEEP" if side_u == "BUY" else "BEARISH_SWEEP"
+
+    sweep_hit = sweep_side == expected_sweep
+    score = base_score + (15 if sweep_hit else 0) + (15 if smt_aligned else 0)
+    score = min(score, 100)
+
+    grade = "A+" if score >= 85 else ("A" if score >= 70 else "WATCH")
+    sweep_txt = "YES" if sweep_hit else "NO"
+    smt_txt = f"YES ({smt_pair or 'SYNC'})" if smt_aligned else "NO"
+    line = (
+        f"Strategy [Sweep+SMT]: {grade} ({score}/100) | "
+        f"Sweep={sweep_txt} | SMT={smt_txt}"
+    )
+
+    return {
+        "strategy": "liquidity_sweep_smt",
+        "sweep_hit": sweep_hit,
+        "smt_aligned": smt_aligned,
+        "smt_pair": smt_pair,
+        "bonus_score": score,
+        "grade": grade,
+        "card_line": line,
+    }
