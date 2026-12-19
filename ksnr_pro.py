@@ -15,8 +15,6 @@ import time
 import urllib.request
 import MetaTrader5 as mt5
 from flask import Blueprint, jsonify, request
-from signal_engine import evaluate_sweep_smt_strategy, evaluate_retest_pattern_bonus
-from aplus_tracker import log_aplus_signal
 
 TF_MAP = {
     "M1": mt5.TIMEFRAME_M1,
@@ -974,33 +972,7 @@ def _build_chart_terminal_signal(
         "tp3": tp3,
         "rr_tp1": rr_tp1,
         "notes": notes,
-    sweep_side = None
-    if kz["asia_sweep"].startswith("Asian Low Sweep"):
-        sweep_side = "BULLISH_SWEEP"
-    elif kz["asia_sweep"].startswith("Asian High Sweep"):
-        sweep_side = "BEARISH_SWEEP"
-    smt_pair = "DXY" if dxy_note else None
-    smt_eval = evaluate_sweep_smt_strategy(
-        side=side,
-        sweep_side=sweep_side,
-        smt_pair=smt_pair,
-        smt_aligned=bool(dxy_ok and dxy_note),
-        base_score=70,
-    )
-    pattern_eval = evaluate_retest_pattern_bonus(
-        side=side,
-        pattern_name=None,
-        retest_confirmed=False,
-        base_score=smt_eval["score"],
-    )
-    notes.append(f"📊 {smt_eval['card_line']}")
-    notes.append(f"📐 {pattern_eval['card_line']}")
-    log_aplus_signal({"symbol": disp_sym, "timeframe": tf_label.upper(), "side": side}, smt_eval, pattern_eval)
         "why_lines": why_lines,
-        "smt_strategy": smt_eval,
-        "smt_card_line": smt_eval["card_line"],
-        "pattern_bonus": pattern_eval,
-        "pattern_card_line": pattern_eval["card_line"],
     }
 
 
