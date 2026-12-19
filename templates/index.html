@@ -10767,5 +10767,38 @@
   };
 })();
 </script>
+
+<script>
+(function () {
+  /* === ZONE_TOUCH_WATCH_FILL === */
+  window.updateZoneTouchIndicator = function (sig) {
+    if (!sig || typeof sig !== "object") return;
+    const spot = Number(sig.spot ?? sig.price ?? 0);
+    const low = Number(sig.entry_low ?? sig.zone_low ?? 0);
+    const high = Number(sig.entry_high ?? sig.zone_high ?? low);
+    const sl = Number(sig.sl ?? 0);
+    const side = String(sig.side || sig.bias || "").toUpperCase();
+
+    let el = document.getElementById("zone-touch-badge");
+    if (!el) {
+      const host = document.getElementById("limit-radar-badge") || document.getElementById("gate-badge") || document.body;
+      el = document.createElement("span");
+      el.id = "zone-touch-badge";
+      el.style.cssText = "margin-left:8px;padding:2px 8px;border-radius:6px;font-size:12px;font-weight:600;background:#1e293b;color:#f8fafc;border:1px solid #38bdf8;display:none;";
+      host.parentNode ? host.parentNode.insertBefore(el, host.nextSibling) : host.appendChild(el);
+    }
+
+    const inZone = spot > 0 && low > 0 && high > 0 && spot >= Math.min(low, high) && spot <= Math.max(low, high);
+    const slBreached = sl > 0 && spot > 0 && ((side === "BUY" && spot <= sl) || (side === "SELL" && spot >= sl));
+
+    if (inZone && !slBreached) {
+      el.style.display = "inline-block";
+      el.textContent = "WATCH_FILL (IN_ZONE) — Check MT5";
+    } else {
+      el.style.display = "none";
+    }
+  };
+})();
+</script>
 </body>
 </html>
