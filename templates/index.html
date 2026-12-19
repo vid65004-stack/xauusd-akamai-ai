@@ -10430,5 +10430,44 @@
   window.enforceCleanWaitCard = enforceCleanWaitCard;
 })();
 </script>
+
+<script>
+(function () {
+  /* === DOM_WEAK_LIMIT_OBSERVER === */
+  function collapseWeakCardDom() {
+    const bodyText = document.body ? document.body.innerText : "";
+    const rrMatch = bodyText.match(/R:R\s*1:([0-9.]+)\s*to\s*TP1/i);
+    const rrVal = rrMatch ? parseFloat(rrMatch[1]) : 99;
+    const hasGuard = /SAME CANDLE GUARD/i.test(bodyText);
+    if (!(hasGuard && rrVal < 1.5)) return;
+
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const n of nodes) {
+      const t = (n.nodeValue || "").trim();
+      if (/^\$[0-9,]+\.[0-9]+\s*[–-]\s*\$[0-9,]+\.[0-9]+$/.test(t)) {
+        n.nodeValue = "WAIT";
+      } else if (/^WAIT\s*•\s*SAME CANDLE GUARD$/i.test(t)) {
+        n.nodeValue = "WAIT • NOT AT ENTRY";
+      } else if (/^R:R\s*1:[0-9.]+\s*to\s*TP1$/i.test(t)) {
+        n.nodeValue = "R:R — to TP1";
+      } else if (/^TP2\s+\$[0-9,]+\.[0-9]+\s*[·-]\s*TP3\s+\$[0-9,]+\.[0-9]+$/i.test(t)) {
+        n.nodeValue = "TP2 — · TP3 —";
+      }
+    }
+  }
+
+  let timer = null;
+  const obs = new MutationObserver(() => {
+    clearTimeout(timer);
+    timer = setTimeout(collapseWeakCardDom, 150);
+  });
+  window.addEventListener("DOMContentLoaded", () => {
+    collapseWeakCardDom();
+    obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+})();
+</script>
 </body>
 </html>
