@@ -10615,5 +10615,39 @@
   setInterval(() => checkAndExpirePin(), 30000);
 })();
 </script>
+
+<style id="waitLimitHideCss">
+  /* === HIDE_WAIT_LIMIT_SETUP_V1 === */
+  .signal-card[data-status="WAIT"] .entry-box,
+  .signal-card[data-status="WAIT"] .sl-box,
+  .signal-card[data-status="WAIT"] .tp-box,
+  .signal-card.is-wait .limit-setup-grid {
+    display: none !important;
+  }
+</style>
+<script>
+(function () {
+  /* === HIDE_WAIT_LIMIT_SETUP_V1 === */
+  function maskWaitLimits() {
+    document.querySelectorAll("div, section").forEach((el) => {
+      if (el.dataset.waitMasked === "1") return;
+      const t = el.textContent || "";
+      if (!t.includes("ENTRY TRIGGER") || !t.includes("STOP LOSS")) return;
+      if (!/WAIT/.test(t)) return;
+      el.dataset.waitMasked = "1";
+      el.querySelectorAll("[class*='entry'], [class*='sl'], [class*='tp'], [class*='limit']").forEach((box) => {
+        const lbl = (box.textContent || "").toUpperCase();
+        if (lbl.includes("ENTRY") || lbl.includes("STOP LOSS") || lbl.includes("TP1") || lbl.includes("BUY LIMIT") || lbl.includes("SELL LIMIT")) {
+          if (box.childElementCount <= 4 && lbl.length < 260) {
+            box.style.display = "none";
+          }
+        }
+      });
+    });
+  }
+  setTimeout(maskWaitLimits, 800);
+  setTimeout(maskWaitLimits, 2500);
+})();
+</script>
 </body>
 </html>
