@@ -10994,5 +10994,46 @@
   setTimeout(tagWaitGateOnCards, 800);
 })();
 </script>
+
+<script>
+(function () {
+  /* === SYNC_BUY_SELL_LIMIT_BADGES_V2 === */
+  function syncBuySellLimitBadges() {
+    document.querySelectorAll("div, section").forEach((el) => {
+      const txt = el.textContent || "";
+      if (!txt.includes("ENTRY TRIGGER")) return;
+
+      const hasSellLimit = /Set\s+SELL\s+LIMIT\s+at|SELL\s+LIMIT/i.test(txt);
+      const hasBuyLimit = /Set\s+BUY\s+LIMIT\s+at|BUY\s+LIMIT/i.test(txt);
+      if (!hasBuyLimit && !hasSellLimit) return;
+
+      const badge = Array.from(el.querySelectorAll("span, div")).find((node) => {
+        if (node.children.length > 0) return false;
+        const t = (node.textContent || "").trim();
+        return t === "WAIT" || t === "BUY LIMIT" || t === "SELL LIMIT";
+      });
+      if (!badge) return;
+
+      if (hasSellLimit && !hasBuyLimit) {
+        badge.textContent = "SELL LIMIT";
+        badge.style.background = "#991b1b";
+        badge.style.color = "#fef2f2";
+      } else {
+        badge.textContent = "BUY LIMIT";
+        badge.style.background = "#0f766e";
+        badge.style.color = "#ecfdf5";
+      }
+      el.dataset.limitRelabeled = "2";
+    });
+  }
+
+  new MutationObserver(syncBuySellLimitBadges).observe(
+    document.body || document.documentElement,
+    { childList: true, subtree: true }
+  );
+  setTimeout(syncBuySellLimitBadges, 600);
+  setInterval(syncBuySellLimitBadges, 2000);
+})();
+</script>
 </body>
 </html>
