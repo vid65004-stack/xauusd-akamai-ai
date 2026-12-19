@@ -962,3 +962,20 @@ def evaluate_aplus_limit_radar(
         "score": score,
         "reasons": reasons,
     }
+
+
+# === STRICT_APLUS_LIMIT_ONLY ===
+def filter_aplus_limit_only(radar: dict, min_rr: float = 1.5, min_score: int = 6) -> dict | None:
+    if not isinstance(radar, dict):
+        return None
+    status = str(radar.get("radar_status") or "").upper()
+    rr = float(radar.get("rr_to_tp1") or 0.0)
+    score = int(radar.get("score") or 0)
+    bias = str(radar.get("bias") or "").upper()
+    if bias not in ("BUY", "SELL"):
+        return None
+    if status not in ("APLUS_LIMIT_READY", "APLUS_LIMIT_WATCH"):
+        return None
+    if rr < min_rr or score < min_score:
+        return None
+    return radar

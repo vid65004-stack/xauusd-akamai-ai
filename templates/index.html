@@ -10530,5 +10530,25 @@
   });
 })();
 </script>
+
+<script>
+(function () {
+  /* === HIDE_NON_APLUS_RADAR === */
+  const origRadar = window.syncLimitRadarCard;
+  window.syncLimitRadarCard = function (radar) {
+    const el = document.getElementById("limit-radar-badge");
+    const st = radar && String(radar.radar_status || "").toUpperCase();
+    const rr = Number(radar && radar.rr_to_tp1 || 0);
+    const sc = Number(radar && radar.score || 0);
+    const isStrong = (st === "APLUS_LIMIT_READY" || st === "APLUS_LIMIT_WATCH") && rr >= 1.5 && sc >= 6;
+    if (!isStrong) {
+      if (el) el.style.display = "none";
+      return;
+    }
+    if (el) el.style.display = "";
+    if (typeof origRadar === "function") origRadar(radar);
+  };
+})();
+</script>
 </body>
 </html>
