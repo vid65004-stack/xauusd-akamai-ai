@@ -914,7 +914,7 @@ def _build_chart_terminal_signal(
         if "WAIT PULLBACK" in str(order_type):
             notes.append(f"⏳ WAIT PULLBACK: Set {side} LIMIT at ${entry_low:,.{dec}f}–${entry_high:,.{dec}f} (do not chase current spot ${spot:,.{dec}f}).")
         if use_locked and locked_obj:
-            notes.append(f"🔒 Locked Setup (from {locked_obj.get('locked_at', now_ict)}): Entry/SL/TP stay fixed for 15m unless SL/TP2 hit or H1 flips.")
+            # notes.append(f"🔒 Locked Setup (from {locked_obj.get('locked_at', now_ict)}): Entry/SL/TP stay fixed for 15m unless SL/TP2 hit or H1 flips.")
 
     if use_ai:
         try:
