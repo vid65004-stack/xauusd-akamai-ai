@@ -10615,5 +10615,67 @@
   setInterval(() => checkAndExpirePin(), 30000);
 })();
 </script>
+
+<script>
+(function () {
+  /* === WAIT_WATCH_ZONE_ONLY_V1 === */
+  const LEVEL_RE = /(\$[\d,]+(?:\.\d+)?\s*[–-]\s*\$[\d,]+(?:\.\d+)?|STOP LOSS|TP1|TP2|TP3|R:R\s+1:[\d.]+)/i;
+
+  function applyWaitWatchMode() {
+    const cards = document.querySelectorAll("div, section");
+    cards.forEach((el) => {
+      const txt = el.textContent || "";
+      if (!txt.includes("ENTRY TRIGGER")) return;
+
+      const hasWait = /\bWAIT\b/.test(txt);
+      const isBlocked = /COOLDOWN|Low Vol|Off-Killzone/i.test(txt);
+      const shouldHideLevels = hasWait && isBlocked;
+
+      const targets = el.querySelectorAll("div, span, p");
+      targets.forEach((node) => {
+        if (node.children.length > 0) return;
+        const t = (node.textContent || "").trim();
+        if (!t) return;
+        if (
+          /^\$[\d,]+(?:\.\d+)?\s*[–-]\s*\$[\d,]+(?:\.\d+)?$/.test(t) ||
+          /^STOP LOSS$/i.test(t) ||
+          /^TP1\s*·\s*TP2\s*·\s*TP3$/i.test(t) ||
+          /^TP2\s*\$[\d,]+.*TP3\s*\$[\d,]+/i.test(t) ||
+          /^R:R\s+1:[\d.]+/i.test(t) ||
+          (shouldHideLevels && /^\$[\d,]+(?:\.\d+)?$/.test(t) && node.closest("div")?.textContent?.includes("STOP LOSS")) ||
+          (shouldHideLevels && /^\$[\d,]+(?:\.\d+)?$/.test(t) && node.closest("div")?.textContent?.includes("TP1"))
+        ) {
+          if (shouldHideLevels) {
+            if (!node.dataset.origDisplay) node.dataset.origDisplay = node.style.display || "";
+            node.style.display = "none";
+          } else if (node.dataset.origDisplay !== undefined) {
+            node.style.display = node.dataset.origDisplay;
+          }
+        }
+      });
+
+      let note = el.querySelector(".akamai-watch-zone-note");
+      if (shouldHideLevels) {
+        if (!note) {
+          note = document.createElement("div");
+          note.className = "akamai-watch-zone-note";
+          note.style.cssText = "margin-top:8px;padding:8px 12px;border-radius:8px;background:#1e293b;border:1px solid #f59e0b;color:#fde68a;font-size:12px;";
+          el.appendChild(note);
+        }
+        note.textContent = "WATCH ZONE ONLY — SL/TP ត្រូវបានលាក់បណ្ដោះអាសន្នរហូតដល់ផុត Cooldown, Volume គ្រប់ និងចូល Killzone";
+      } else if (note) {
+        note.remove();
+      }
+    });
+  }
+
+  new MutationObserver(applyWaitWatchMode).observe(
+    document.body || document.documentElement,
+    { childList: true, subtree: true }
+  );
+  setTimeout(applyWaitWatchMode, 600);
+  setInterval(applyWaitWatchMode, 2500);
+})();
+</script>
 </body>
 </html>
