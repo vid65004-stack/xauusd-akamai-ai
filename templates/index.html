@@ -10278,5 +10278,28 @@
     }
   });
 </script>
+<section id="manual-checklist-card" style="margin:12px 0;padding:12px;border:1px solid #333;border-radius:10px;">
+  <strong style="display:block;margin-bottom:6px;">Manual Trade Checklist (XAUUSD)</strong>
+  <label style="display:block;margin:4px 0;"><input type="checkbox" class="mc-item"> MTF &amp; KSNR/Pool aligned</label>
+  <label style="display:block;margin:4px 0;"><input type="checkbox" class="mc-item"> No high-impact news &amp; spread normal</label>
+  <label style="display:block;margin:4px 0;"><input type="checkbox" class="mc-item"> SL set &amp; fixed risk (0.5–1%)</label>
+  <label style="display:block;margin:4px 0;"><input type="checkbox" class="mc-item"> Auto-trader OFF / no duplicate order</label>
+  <div id="mc-status" style="margin-top:8px;font-size:12.5px;opacity:.85;">Status: Not ready (0/4)</div>
+</section>
+<script>
+  (() => {
+    const items = [...document.querySelectorAll("#manual-checklist-card .mc-item")];
+    const statusEl = document.getElementById("mc-status");
+    const update = () => {
+      const checked = items.filter(i => i.checked).length;
+      if (statusEl) {
+        statusEl.textContent = checked === items.length
+          ? "Status: Ready for manual entry (4/4)"
+          : `Status: Not ready (${checked}/${items.length})`;
+      }
+    };
+    items.forEach(i => i.addEventListener("change", update));
+  })();
+</script>
 </body>
 </html>
