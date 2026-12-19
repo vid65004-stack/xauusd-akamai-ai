@@ -10301,5 +10301,34 @@
     items.forEach(i => i.addEventListener("change", update));
   })();
 </script>
+
+<script>
+(function () {
+  function syncBiasGateCard(payload) {
+    if (!payload || typeof payload !== "object") return;
+    const biasEl = document.getElementById("bias-badge");
+    const gateEl = document.getElementById("gate-badge");
+    const patEl  = document.getElementById("pattern-bonus-line");
+
+    const rawSide = (payload.bias || payload.side || payload.direction || "").toString().toUpperCase();
+    const rawOrder = (payload.order_type || payload.status || "").toString().toUpperCase();
+    const guardReason = (payload.guard_reason || payload.gate_reason || "").toString();
+
+    if (biasEl) {
+      const b = rawSide.includes("SELL") ? "SELL" : rawSide.includes("BUY") || rawSide.includes("BULL") ? "BUY" : (rawSide || "--");
+      biasEl.textContent = "BIAS: " + b;
+    }
+    if (gateEl) {
+      const isWait = rawOrder.includes("WAIT") || rawOrder.includes("COOLDOWN") || rawOrder.includes("BLOCK") || Boolean(guardReason);
+      gateEl.textContent = isWait ? ("GATE: WAIT" + (guardReason ? " (" + guardReason + ")" : "")) : ("GATE: " + (rawOrder || "READY"));
+    }
+    if (patEl && payload.pattern_card_line) {
+      patEl.textContent = payload.pattern_card_line;
+    }
+  }
+  window.syncBiasGateCard = syncBiasGateCard;
+})();
+</script>
 </body>
 </html>
+<div id="bias-gate-bar" style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;font-size:12px;"><span id="bias-badge" style="padding:3px 8px;border-radius:6px;background:#1e293b;color:#38bdf8;">BIAS: --</span><span id="gate-badge" style="padding:3px 8px;border-radius:6px;background:#1e293b;color:#fbbf24;">GATE: WAIT</span><span id="pattern-bonus-line" style="padding:3px 8px;border-radius:6px;background:#111827;color:#e5e7eb;">Pattern [NONE]: NO (+0)</span></div>
