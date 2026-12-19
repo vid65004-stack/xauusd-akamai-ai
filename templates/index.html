@@ -10822,5 +10822,20 @@
   };
 })();
 </script>
+
+<script>
+(function () {
+  /* === HIDE_LOCKED_SETUP_TEXT_UI === */
+  function stripLockedText() {
+    document.querySelectorAll("div, p, span, li").forEach((el) => {
+      if (el.children.length === 0 && /Locked Setup \(from .* 15m\)/i.test(el.textContent || "")) {
+        el.style.display = "none";
+      }
+    });
+  }
+  stripLockedText();
+  setInterval(stripLockedText, 1500);
+})();
+</script>
 </body>
 </html>
