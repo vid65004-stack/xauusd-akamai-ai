@@ -892,3 +892,73 @@ def evaluate_retest_pattern_bonus(
             f"{'CONFIRMED' if (pattern_ok and retest_confirmed) else ('PARTIAL' if pattern_ok else 'NO')} (+{bonus})"
         ),
     }
+
+
+# === APLUS_LIMIT_RADAR_ADDON ===
+def evaluate_aplus_limit_radar(
+    bias: str,
+    spot: float,
+    zone_low: float,
+    zone_high: float,
+    sl: float,
+    tp1: float,
+    has_sweep: bool = False,
+    has_smt: bool = False,
+    has_retest: bool = False,
+    order_flow_neutral: bool = False,
+    htf_aligned: bool = True,
+) -> dict:
+    """
+    Radar-only filter for strong Limit zones (does NOT modify MT5 execution guards).
+    """
+    side = (bias or "").strip().upper()
+    if side not in ("BUY", "SELL"):
+        return {"radar_status": "NO_SETUP", "score": 0, "reasons": ["no_bias"]}
+
+    low, high = (min(zone_low, zone_high), max(zone_low, zone_high))
+    midpoint = round((low + high) / 2.0, 2)
+    risk = abs(midpoint - sl)
+    reward = abs(tp1 - midpoint)
+    rr = round(reward / risk, 2) if risk > 0 else 0.0
+
+    score = 0
+    reasons = []
+    if htf_aligned:
+        score += 2
+        reasons.append("htf_aligned")
+    if has_sweep:
+        score += 2
+        reasons.append("liquidity_sweep")
+    if has_smt:
+        score += 1
+        reasons.append("smt_div")
+    if has_retest:
+        score += 2
+        reasons.append("fvg_ob_retest")
+    if not order_flow_neutral:
+        score += 1
+        reasons.append("flow_active")
+    if rr >= 1.5:
+        score += 2
+        reasons.append(f"rr_{rr}")
+    elif rr >= 1.2:
+        score += 1
+        reasons.append(f"rr_{rr}")
+
+    in_or_near_zone = (low * 0.997) <= spot <= (high * 1.003)
+    if score >= 6 and rr >= 1.5 and not order_flow_neutral:
+        status = "APLUS_LIMIT_READY" if in_or_near_zone else "APLUS_LIMIT_WATCH"
+    elif score >= 4:
+        status = "CANDIDATE_ZONE"
+    else:
+        status = "NO_SETUP"
+
+    return {
+        "radar_status": status,
+        "bias": side,
+        "limit_midpoint": midpoint,
+        "zone": [low, high],
+        "rr_to_tp1": rr,
+        "score": score,
+        "reasons": reasons,
+    }

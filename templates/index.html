@@ -10329,6 +10329,22 @@
   window.syncBiasGateCard = syncBiasGateCard;
 })();
 </script>
+
+<script>
+(function () {
+  function syncLimitRadarCard(radar) {
+    const el = document.getElementById("limit-radar-badge");
+    if (!el || !radar || typeof radar !== "object") return;
+    const st = radar.radar_status || "NO_SETUP";
+    const mid = radar.limit_midpoint != null ? radar.limit_midpoint : "--";
+    const rr = radar.rr_to_tp1 != null ? radar.rr_to_tp1 : "--";
+    const sc = radar.score != null ? radar.score : 0;
+    el.textContent = `RADAR: ${st} | MID ${mid} | R:R ${rr} | ${sc}/10`;
+  }
+  window.syncLimitRadarCard = syncLimitRadarCard;
+})();
+</script>
 </body>
 </html>
+<span id="limit-radar-badge" style="padding:3px 8px;border-radius:6px;background:#0f172a;color:#34d399;font-size:12px;">RADAR: SCANNING</span>
 <div id="bias-gate-bar" style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;font-size:12px;"><span id="bias-badge" style="padding:3px 8px;border-radius:6px;background:#1e293b;color:#38bdf8;">BIAS: --</span><span id="gate-badge" style="padding:3px 8px;border-radius:6px;background:#1e293b;color:#fbbf24;">GATE: WAIT</span><span id="pattern-bonus-line" style="padding:3px 8px;border-radius:6px;background:#111827;color:#e5e7eb;">Pattern [NONE]: NO (+0)</span></div>
