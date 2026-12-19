@@ -1226,3 +1226,42 @@ def expire_limit_pin_if_stale(
         return None
 
     return pin_record
+
+
+# === DXY_BUY_LIMIT_AUTO_UNLOCK ===
+def should_unlock_buy_limit_on_dxy(
+    side: str,
+    dxy_now: float | None = None,
+    dxy_prev: float | None = None,
+    dxy_change_pct: float | None = None,
+    max_adverse_pct: float = 0.0025,
+    max_adverse_pts: float = 0.30,
+) -> tuple[bool, str]:
+    """
+    Radar/lock helper: returns (True, reason) when DXY moves strongly
+    against a pinned BUY limit setup. Does not modify MT5 execution guards.
+    """
+    if str(side or "").upper() != "BUY":
+        return False, "NOT_BUY"
+
+    if dxy_change_pct is not None:
+        try:
+            pct = float(dxy_change_pct)
+            if pct >= max_adverse_pct:
+                return True, f"DXY_SPIKE_PCT_{pct:.4f}"
+        except (TypeError, ValueError):
+            pass
+
+    try:
+        now_val = float(dxy_now) if dxy_now is not None else None
+        prev_val = float(dxy_prev) if dxy_prev is not None else None
+    except (TypeError, ValueError):
+        now_val, prev_val = None, None
+
+    if now_val is not None and prev_val is not None and prev_val > 0:
+        pct_move = (now_val - prev_val) / prev_val
+        pt_move = now_val - prev_val
+        if pct_move >= max_adverse_pct or pt_move >= max_adverse_pts:
+            return True, f"DXY_AGAINST_BUY_{pt_move:+.2f}"
+
+    return False, "DXY_OK"

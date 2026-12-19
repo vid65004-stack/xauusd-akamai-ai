@@ -10708,5 +10708,64 @@
   };
 })();
 </script>
+
+<script>
+(function () {
+  /* === DXY_AUTO_UNLOCK_UI === */
+  const PREFIX = "akamai_limit_lock_v1_";
+  const DXY_KEY = "akamai_last_dxy_v1";
+
+  function extractDxy(payload) {
+    if (!payload || typeof payload !== "object") return null;
+    const candidates = [
+      payload.dxy,
+      payload.dxy_value,
+      payload.dxy_price,
+      payload.macro && payload.macro.dxy,
+    ];
+    for (const v of candidates) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n > 50 && n < 200) return n;
+    }
+    return null;
+  }
+
+  window.checkDxyUnlockForBuyLimit = function (payload) {
+    if (!payload || typeof payload !== "object") return false;
+    const side = String(payload.side || payload.bias || "").toUpperCase();
+    if (side !== "BUY") return false;
+
+    const explicitFlag = Boolean(payload.dxy_against_buy || payload.dxy_spike);
+    const pctRaw = Number(payload.dxy_change_pct);
+    const pctSpike = Number.isFinite(pctRaw) && pctRaw >= 0.0025;
+
+    let moveSpike = false;
+    const dxyNow = extractDxy(payload);
+    if (dxyNow !== null) {
+      try {
+        const prev = JSON.parse(localStorage.getItem(DXY_KEY) || "null");
+        if (prev && Number.isFinite(Number(prev.val)) && Number(prev.val) > 0) {
+          const prevVal = Number(prev.val);
+          const pctMove = (dxyNow - prevVal) / prevVal;
+          const ptMove = dxyNow - prevVal;
+          if (pctMove >= 0.0025 || ptMove >= 0.30) moveSpike = true;
+        }
+        localStorage.setItem(DXY_KEY, JSON.stringify({ ts: Date.now(), val: dxyNow }));
+      } catch (_) {}
+    }
+
+    if (explicitFlag || pctSpike || moveSpike) {
+      try {
+        sessionStorage.removeItem("akamai_pinned_limit_radar_v1");
+        Object.keys(localStorage)
+          .filter((k) => k.startsWith("akamai_entry_lock_v1_") || k.startsWith(PREFIX))
+          .forEach((k) => localStorage.removeItem(k));
+      } catch (_) {}
+      return true;
+    }
+    return false;
+  };
+})();
+</script>
 </body>
 </html>
