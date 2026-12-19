@@ -10800,5 +10800,27 @@
   };
 })();
 </script>
+
+<script>
+(function () {
+  /* === DISABLE_15M_ENTRY_LOCK_UI === */
+  const PREFIX = "akamai_limit_lock_v1_";
+  try {
+    sessionStorage.removeItem("akamai_pinned_limit_radar_v1");
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith("akamai_entry_lock_v1_") || k.startsWith(PREFIX))
+      .forEach((k) => localStorage.removeItem(k));
+  } catch (_) {}
+
+  window.lockSignalEntryDisplay = function (sig) {
+    if (sig && typeof sig === "object") sig.entry_locked = false;
+    return sig;
+  };
+
+  window.syncLimitRadarCard = function (radar) {
+    return radar;
+  };
+})();
+</script>
 </body>
 </html>
