@@ -1116,3 +1116,74 @@ def build_strong_limit_plan(
         "score": int(score or 0),
         "reason": "STRONG_PULLBACK_LIMIT",
     }
+
+
+# === PERSISTENT_ENTRY_LOCK_HELPER ===
+import json, time
+
+_ENTRY_LOCK_FILE = Path(r"D:\xauusd_signal_desk\.state\entry_locks.json")
+
+def lock_entry_by_symbol_tf(
+    symbol: str,
+    timeframe: str,
+    side: str,
+    entry_low: float,
+    entry_high: float,
+    sl: float,
+    tp1: float,
+    spot: float,
+    ttl_sec: int = 3600,
+    force_reset: bool = False,
+) -> dict:
+    sym = str(symbol or "XAUUSD").upper()
+    tf = str(timeframe or "M15").upper()
+    sd = str(side or "WAIT").upper()
+    key = f"{sym}_{tf}"
+
+    _ENTRY_LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        store = json.loads(_ENTRY_LOCK_FILE.read_text(encoding="utf-8"))
+        if not isinstance(store, dict):
+            store = {}
+    except Exception:
+        store = {}
+
+    now = time.time()
+    prev = store.get(key)
+
+    tol = 0.006 if "BTC" in sym else (0.002 if ("XAU" in sym or "GOLD" in sym) else 0.0035)
+    new_mid = (float(entry_low or 0) + float(entry_high or 0)) / 2.0
+
+    invalidated = False
+    if isinstance(prev, dict) and not force_reset:
+        expired = (now - float(prev.get("ts") or 0)) > ttl_sec
+        flipped = prev.get("side") in ("BUY", "SELL") and sd in ("BUY", "SELL") and prev.get("side") != sd
+        prev_sl = float(prev.get("sl") or 0)
+        hit_sl = prev_sl > 0 and spot > 0 and (
+            (prev.get("side") == "BUY" and spot <= prev_sl) or
+            (prev.get("side") == "SELL" and spot >= prev_sl)
+        )
+        invalidated = expired or flipped or hit_sl
+
+        if not invalidated and prev.get("side") in ("BUY", "SELL"):
+            prev_mid = float(prev.get("mid") or 0)
+            drift = abs(new_mid - prev_mid) / prev_mid if (prev_mid > 0 and new_mid > 0) else 1.0
+            if drift <= tol:
+                return dict(prev, locked=True)
+
+    record = {
+        "symbol": sym,
+        "timeframe": tf,
+        "side": sd,
+        "entry_low": float(entry_low or 0),
+        "entry_high": float(entry_high or 0),
+        "mid": new_mid,
+        "sl": float(sl or 0),
+        "tp1": float(tp1 or 0),
+        "ts": now,
+        "locked": sd in ("BUY", "SELL"),
+    }
+    if sd in ("BUY", "SELL"):
+        store[key] = record
+        _ENTRY_LOCK_FILE.write_text(json.dumps(store, indent=2), encoding="utf-8")
+    return record

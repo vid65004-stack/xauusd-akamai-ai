@@ -10532,5 +10532,63 @@
   };
 })();
 </script>
+
+<script>
+(function () {
+  /* === LOCAL_ENTRY_LOCK_UI === */
+  const PREFIX = "akamai_entry_lock_v1_";
+  const TTL_MS = 60 * 60 * 1000;
+
+  function tolFor(sym) {
+    const s = String(sym || "").toUpperCase();
+    if (s.includes("BTC")) return 0.006;
+    if (s.includes("XAU") || s.includes("GOLD")) return 0.002;
+    return 0.0035;
+  }
+
+  window.lockSignalEntryDisplay = function (sig) {
+    if (!sig || typeof sig !== "object") return sig;
+    const sym = String(sig.symbol || "XAUUSD").toUpperCase();
+    const tf = String(sig.timeframe || "M15").toUpperCase();
+    const side = String(sig.side || sig.bias || "").toUpperCase();
+    if (side !== "BUY" && side !== "SELL") return sig;
+
+    const k = PREFIX + sym + "_" + tf;
+    const low = Number(sig.entry_low ?? sig.zone_low ?? 0);
+    const high = Number(sig.entry_high ?? sig.zone_high ?? low);
+    const mid = (low + high) / 2;
+
+    try {
+      const raw = localStorage.getItem(k);
+      if (raw) {
+        const prev = JSON.parse(raw);
+        const fresh = prev && (Date.now() - (prev.ts || 0) <= TTL_MS);
+        const sameSide = prev && prev.side === side;
+        const drift = (prev && prev.mid > 0 && mid > 0) ? Math.abs(mid - prev.mid) / prev.mid : 1;
+        if (fresh && sameSide && drift <= tolFor(sym)) {
+          sig.entry_low = prev.entry_low;
+          sig.entry_high = prev.entry_high;
+          sig.entry_locked = true;
+          return sig;
+        }
+      }
+      localStorage.setItem(k, JSON.stringify({
+        ts: Date.now(), side, entry_low: low, entry_high: high, mid
+      }));
+    } catch (_) {}
+    return sig;
+  };
+
+  const prevClear = window.clearPinnedLimitRadar;
+  window.clearPinnedLimitRadar = function () {
+    if (typeof prevClear === "function") prevClear();
+    try {
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith(PREFIX))
+        .forEach((k) => localStorage.removeItem(k));
+    } catch (_) {}
+  };
+})();
+</script>
 </body>
 </html>
