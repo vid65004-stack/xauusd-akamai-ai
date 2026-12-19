@@ -10677,5 +10677,66 @@
   setInterval(applyWaitWatchMode, 2500);
 })();
 </script>
+
+<script>
+(function () {
+  /* === WAIT_WATCH_ZONE_ONLY_V2 === */
+  function hideCardLevels(card) {
+    const boxes = card.querySelectorAll("div, section, article");
+    boxes.forEach((b) => {
+      if (b === card || b.dataset.watchMasked === "1") return;
+      const t = (b.innerText || "").trim();
+      if (
+        /^ENTRY\b/i.test(t) && t.includes("$") ||
+        /^STOP LOSS\b/i.test(t) && t.includes("$") ||
+        /^TP1\s*·\s*TP2\s*·\s*TP3\b/i.test(t) && t.includes("$")
+      ) {
+        if (b.offsetHeight > 0 && b.offsetHeight < 220) {
+          b.dataset.origVisibility = b.style.visibility || "";
+          b.style.visibility = "hidden";
+          b.dataset.watchMasked = "1";
+        }
+      }
+    });
+
+    if (!card.querySelector(".akamai-watch-only-banner")) {
+      const note = document.createElement("div");
+      note.className = "akamai-watch-only-banner";
+      note.style.cssText = "margin:8px 0;padding:8px 12px;border-radius:8px;background:#1e293b;border:1px solid #f59e0b;color:#fde68a;font-size:12px;";
+      note.textContent = "WATCH ZONE ONLY — SL/TP/Entry ត្រូវបានលាក់បណ្ដោះអាសន្នពេល WAIT (Cooldown / Low Vol / Off-Killzone)";
+      const anchor = [...card.querySelectorAll("div")].find((d) => (d.textContent || "").includes("ENTRY TRIGGER"));
+      (anchor || card).appendChild(note);
+    }
+  }
+
+  function restoreCardLevels(card) {
+    card.querySelectorAll('[data-watch-masked="1"]').forEach((b) => {
+      b.style.visibility = b.dataset.origVisibility || "";
+      delete b.dataset.watchMasked;
+    });
+    const note = card.querySelector(".akamai-watch-only-banner");
+    if (note) note.remove();
+  }
+
+  function scanCards() {
+    const candidates = [...document.querySelectorAll("div, section")].filter((el) => {
+      const txt = el.innerText || "";
+      return txt.includes("ENTRY TRIGGER") && txt.includes("STOP LOSS") && el.offsetHeight > 180 && el.offsetHeight < 900;
+    });
+
+    candidates.forEach((card) => {
+      const txt = card.innerText || "";
+      const isWait = /\bWAIT\b/.test(txt);
+      const isBlocked = /COOLDOWN|Low Vol|Off-Killzone/i.test(txt);
+      if (isWait && isBlocked) hideCardLevels(card);
+      else restoreCardLevels(card);
+    });
+  }
+
+  new MutationObserver(scanCards).observe(document.body || document.documentElement, { childList: true, subtree: true });
+  setTimeout(scanCards, 500);
+  setInterval(scanCards, 2000);
+})();
+</script>
 </body>
 </html>
