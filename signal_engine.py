@@ -861,3 +861,34 @@ def evaluate_sweep_smt_strategy(
         "grade": grade,
         "card_line": line,
     }
+def evaluate_retest_pattern_bonus(
+    side: str,
+    pattern_name: str | None = None,
+    retest_confirmed: bool = False,
+    base_score: int = 0,
+) -> dict:
+    """Bonus strategy ថែមពីលើ Sweep+SMT: Retest Chart Patterns (មិនបិទ signal ចាស់)."""
+    side_u = (side or "").upper()
+    pat = (pattern_name or "").strip().lower()
+
+    bull_patterns = {"ascending_triangle", "falling_wedge", "symmetrical_triangle_bull"}
+    bear_patterns = {"rising_wedge", "bearish_flag", "symmetrical_triangle_bear"}
+
+    pattern_ok = (side_u == "BUY" and pat in bull_patterns) or (
+        side_u == "SELL" and pat in bear_patterns
+    )
+    bonus = 10 if (pattern_ok and retest_confirmed) else (5 if pattern_ok else 0)
+    total = min(max(base_score + bonus, 0), 100)
+
+    return {
+        "strategy": "retest_chart_patterns",
+        "pattern": pattern_name,
+        "pattern_aligned": pattern_ok,
+        "retest_confirmed": retest_confirmed,
+        "bonus_added": bonus,
+        "score": total,
+        "card_line": (
+            f"Pattern [{pattern_name or 'NONE'}]: "
+            f"{'CONFIRMED' if (pattern_ok and retest_confirmed) else ('PARTIAL' if pattern_ok else 'NO')} (+{bonus})"
+        ),
+    }
