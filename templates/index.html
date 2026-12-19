@@ -10510,5 +10510,27 @@
   window.addEventListener("DOMContentLoaded", ensureClearButton);
 })();
 </script>
+
+<script>
+(function () {
+  /* === STRONG_LIMIT_PLAN_UI === */
+  window.renderStrongLimitPlan = function (plan) {
+    const gateEl = document.getElementById("gate-badge");
+    const radarEl = document.getElementById("limit-radar-badge");
+    if (!plan || !plan.ready) {
+      if (radarEl) radarEl.style.display = "none";
+      if (gateEl) gateEl.textContent = "GATE: WAIT (NO_STRONG_LIMIT)";
+      return;
+    }
+    if (radarEl) {
+      radarEl.style.display = "";
+      radarEl.textContent = `${plan.order_type} ${plan.zone_low}–${plan.zone_high} | R:R ${plan.rr} | Score ${plan.score}`;
+    }
+    if (gateEl) {
+      gateEl.textContent = `GATE: ${plan.order_type} READY`;
+    }
+  };
+})();
+</script>
 </body>
 </html>

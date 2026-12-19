@@ -1059,3 +1059,60 @@ def pin_limit_zone_by_symbol(
             max_drift_pct=tol,
         )
     return new_radar
+
+
+# === STRONG_LIMIT_PULLBACK_PLAN ===
+def build_strong_limit_plan(
+    symbol: str,
+    bias: str,
+    spot: float,
+    zone_low: float,
+    zone_high: float,
+    sl: float,
+    tp1: float,
+    score: int = 0,
+    min_rr: float = 1.5,
+    min_score: int = 6,
+) -> dict:
+    side = str(bias or "").upper()
+    spot = float(spot or 0.0)
+    z_low = float(zone_low or 0.0)
+    z_high = float(zone_high or 0.0)
+    sl = float(sl or 0.0)
+    tp1 = float(tp1 or 0.0)
+
+    if side not in ("BUY", "SELL") or spot <= 0 or z_low <= 0 or z_high <= 0 or sl <= 0 or tp1 <= 0:
+        return {"order_type": "WAIT", "ready": False, "reason": "MISSING_LEVELS"}
+
+    if z_low > z_high:
+        z_low, z_high = z_high, z_low
+
+    mid = (z_low + z_high) / 2.0
+    risk = abs(mid - sl)
+    reward = abs(tp1 - mid)
+    rr = (reward / risk) if risk > 0 else 0.0
+
+    valid_side_placement = (
+        (side == "BUY" and z_high < spot and sl < z_low and tp1 > z_high)
+        or (side == "SELL" and z_low > spot and sl > z_high and tp1 < z_low)
+    )
+
+    if not valid_side_placement:
+        return {"order_type": "WAIT", "ready": False, "rr": round(rr, 2), "reason": "ZONE_NOT_PULLBACK"}
+
+    if int(score or 0) < min_score or rr < min_rr:
+        return {"order_type": "WAIT", "ready": False, "rr": round(rr, 2), "reason": "BELOW_APLUS_FILTER"}
+
+    return {
+        "order_type": f"{side} LIMIT",
+        "ready": True,
+        "symbol": str(symbol or "").upper(),
+        "zone_low": z_low,
+        "zone_high": z_high,
+        "midpoint": mid,
+        "sl": sl,
+        "tp1": tp1,
+        "rr": round(rr, 2),
+        "score": int(score or 0),
+        "reason": "STRONG_PULLBACK_LIMIT",
+    }
