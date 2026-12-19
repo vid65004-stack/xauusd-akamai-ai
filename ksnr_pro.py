@@ -413,7 +413,6 @@ def _compute_ksnr(symbol, tf_label="M5", mode="scalping", strategy="instant", st
     return res
 
 
-
 _SYMBOL_ALIASES = {
     "XAUUSD": ["XAUUSD", "XAUUSDm", "XAUUSD.m", "XAUUSDc", "GOLD", "XAUUSD.a", "XAUUSDpro"],
     "XAGUSD": ["XAGUSD", "XAGUSDm", "XAGUSD.m", "XAGUSDc", "SILVER", "XAGUSD.a"],
@@ -602,7 +601,6 @@ def _calc_atr_simple(candles, period=14):
         h, l, pc = candles[i]["high"], candles[i]["low"], candles[i - 1]["close"]
         trs.append(max(h - l, abs(h - pc), abs(l - pc)))
     return max(sum(trs[-period:]) / float(period), 1e-6)
-
 
 
 _dxy_cache = {"ts": 0.0, "bias": "FLAT", "px": None}
@@ -803,8 +801,6 @@ def _build_chart_terminal_signal(
         side = "BUY"
     elif h1_bias == -1 and h1_adx >= 18 and (m15_e9 < m15_e21 or m15_closes[-1] < m15_e9) and m15_rsi > 25:
         side = "SELL"
-
-
 
     kz = _analyze_killzone_and_asia(m15_c, spot)
     fvg_px, fvg_lbl = _find_fvg_and_ob(m15_c, side if side in ("BUY", "SELL") else ("BUY" if h1_bias >= 0 else "SELL"), spot, m15_atr)
@@ -1156,7 +1152,8 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         if strategy not in ("instant", "tight_sl", "mtf", "vip_pro"):
             strategy = "instant"
         sym = _resolve_mt5_symbol(state, lock, broker_symbols)
-        return jsonify(_compute_ksnr(sym, tf_label=tf, mode=mode, strategy=strategy, strong_only=strong_only))
+        res = _compute_ksnr(sym, tf_label=tf, mode=mode, strategy=strategy, strong_only=strong_only)
+        return jsonify(_apply_pro_ksnr_guard(res, sym, tf))
 
     @bp.route("/api/analyze_charts_pro", methods=["GET", "POST"])
     def api_analyze_charts_pro():
@@ -1172,15 +1169,14 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         ai_model = str(data.get("ai_model") or "consensus-5").strip().lower()
         use_ai = bool(data.get("use_ai", True))
         mt5_sym, disp_sym = _resolve_symbol_for_chart(req_sym, state, lock, broker_symbols)
-        return jsonify(_build_chart_terminal_signal(
+        res = _build_chart_terminal_signal(
             mt5_sym, disp_sym, tf_label=tf, has_screenshot=has_ss, chart_label=chart_label,
             image_b64=image_b64, image_mime=image_mime, ai_model=ai_model, use_ai=use_ai
-        ))
+        )
+        return jsonify(_apply_pro_ksnr_guard(res, mt5_sym, tf))
 
-    
     _sig_4ai_cache = {}
     _ca_pro_cache = {}
-
 
     @bp.route("/api/chart_analyzer_pro")
     def api_chart_analyzer_pro():
@@ -1241,3 +1237,114 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         return jsonify(out)
 
     return bp
+
+
+# === APPEND ONLY: Anti-Overlap Guard (300s, $3.00 gap, same-candle) + HTF Bullish SELL CHoCH/BoS Filter ===
+_PRO_GUARD_HISTORY = {}
+
+
+def _pro_has_bearish_choch_or_bos(symbol, tf_label="M15", lookback=12):
+    """Return True if closed bars broke below the recent swing low (bearish CHoCH/BoS)."""
+    try:
+        tf = TF_MAP.get(str(tf_label).upper(), mt5.TIMEFRAME_M15)
+        rates = mt5.copy_rates_from_pos(symbol, tf, 0, lookback + 6)
+        if rates is None or len(rates) < 6:
+            return False
+        lows = [float(r["low"]) for r in rates]
+        closes = [float(r["close"]) for r in rates]
+        recent_swing_low = min(lows[-(lookback + 1):-1])
+        return (closes[-1] < recent_swing_low) or (lows[-1] < recent_swing_low)
+    except Exception:
+        return False
+
+
+def _pro_current_candle_ts(symbol, tf_label="M15"):
+    try:
+        tf = TF_MAP.get(str(tf_label).upper(), mt5.TIMEFRAME_M15)
+        rates = mt5.copy_rates_from_pos(symbol, tf, 0, 2)
+        if rates is not None and len(rates) >= 1:
+            return int(rates[-1]["time"])
+    except Exception:
+        pass
+    return None
+
+
+def _apply_pro_ksnr_guard(res, symbol, tf_label="M15", cooldown_seconds=300, min_price_distance=3.0):
+    """
+    Append-only non-destructive guard for /api/ksnr_signal and /api/analyze_charts_pro.
+    Preserves all original response keys while blocking:
+      - SELL during HTF Bullish without bearish CHoCH/BoS
+      - Same-candle duplicate signals
+      - Same-side signals within 300s cooldown
+      - Same-side signals within $3.00 price distance (on Gold)
+    """
+    if not isinstance(res, dict) or not res.get("ok"):
+        return res
+
+    raw_side = str(res.get("side") or "WAIT").strip().upper()
+    if raw_side not in ("BUY", "SELL"):
+        return res
+
+    out = dict(res)
+    now_t = time.time()
+    disp = str(res.get("symbol") or symbol).strip().upper()
+    entry_px = res.get("entry")
+    if entry_px is None and res.get("entry_low") is not None and res.get("entry_high") is not None:
+        entry_px = (float(res["entry_low"]) + float(res["entry_high"])) / 2.0
+    elif entry_px is None:
+        entry_px = res.get("spot")
+
+    # 1. HTF Bullish filter for SELL without bearish CHoCH/BoS
+    if raw_side == "SELL":
+        try:
+            htf = _htf_bias(symbol, tf_label)
+            if htf > 0 and not _pro_has_bearish_choch_or_bos(symbol, tf_label):
+                out["side"] = "WAIT"
+                out["order_type"] = "WAIT • BLOCKED (HTF BULLISH)"
+                out["guard_status"] = "BLOCKED"
+                out["guard_reason"] = "BLOCK_SELL_HTF_BULLISH_NO_BEARISH_CHOCH_BOS"
+                notes = list(out.get("notes") or [])
+                notes.append("🛡️ Guard: Blocked SELL because H1 is Bullish with no bearish CHoCH/BoS.")
+                out["notes"] = notes
+                return out
+        except Exception:
+            pass
+
+    # 2. Anti-overlap guard: same candle, 300s cooldown, $3.00 min distance (XAUUSD)
+    key = (disp, raw_side)
+    last = _PRO_GUARD_HISTORY.get(key)
+    cur_candle_ts = _pro_current_candle_ts(symbol, tf_label)
+    if last is not None:
+        if cur_candle_ts is not None and last.get("candle_ts") == cur_candle_ts:
+            out["side"] = "WAIT"
+            out["order_type"] = "WAIT • SAME CANDLE GUARD"
+            out["guard_status"] = "BLOCKED"
+            out["guard_reason"] = f"BLOCK_SAME_CANDLE_{raw_side}"
+            return out
+
+        elapsed = now_t - float(last.get("ts") or 0.0)
+        if 0 <= elapsed < cooldown_seconds:
+            rem = int(cooldown_seconds - elapsed)
+            out["side"] = "WAIT"
+            out["order_type"] = f"WAIT • COOLDOWN {rem}s"
+            out["guard_status"] = "BLOCKED"
+            out["guard_reason"] = f"COOLDOWN_{raw_side}_{rem}S"
+            return out
+
+        if "XAU" in disp and entry_px is not None and last.get("entry") is not None:
+            if abs(float(entry_px) - float(last["entry"])) < min_price_distance:
+                out["side"] = "WAIT"
+                out["order_type"] = f"WAIT • <${min_price_distance:.2f} GAP"
+                out["guard_status"] = "BLOCKED"
+                out["guard_reason"] = f"MIN_PRICE_DIST_{raw_side}_LT_{min_price_distance:.2f}"
+                return out
+
+    # Record accepted signal
+    _PRO_GUARD_HISTORY[key] = {
+        "ts": now_t,
+        "candle_ts": cur_candle_ts,
+        "entry": float(entry_px) if entry_px is not None else None,
+    }
+    out["guard_status"] = "PASSED"
+    out["guard_reason"] = "OK"
+    return out
