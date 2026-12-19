@@ -10469,5 +10469,30 @@
   });
 })();
 </script>
+
+<script>
+(function () {
+  /* === HIDE_LOCKED_SETUP_BANNER === */
+  function hideLockedSetupText() {
+    if (!document.body) return;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const n of nodes) {
+      const t = (n.nodeValue || "").trim();
+      if (/Locked Setup\s*\(/i.test(t) || /stay fixed for 15m/i.test(t)) {
+        const parent = n.parentElement;
+        if (parent) parent.style.display = "none";
+        n.nodeValue = "";
+      }
+    }
+  }
+  const obs = new MutationObserver(() => hideLockedSetupText());
+  window.addEventListener("DOMContentLoaded", () => {
+    hideLockedSetupText();
+    obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+})();
+</script>
 </body>
 </html>
