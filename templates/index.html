@@ -10256,5 +10256,27 @@
   }, true);
 })();
 </script>
+<section id="debate-metrics-card" class="debate-metrics-card" style="margin:12px 0;padding:12px;border:1px solid #333;border-radius:10px;">
+  <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;">
+    <strong>AI Debate Performance</strong>
+    <span style="font-size:12px;opacity:.75;">Rule-based 4-agent check (not LLM) • No history reset</span>
+  </div>
+  <div id="dm-overall">Loading...</div>
+  <div id="dm-by-verdict" style="font-size:12.5px;margin-top:4px;"></div>
+</section>
+<script src="/static/js/debate_metrics.js"></script>
+<script>
+  document.addEventListener("DOMContentLoaded", async () => {
+    try {
+      const res = await fetch("/api/state", { cache: "no-store" });
+      const data = await res.json();
+      const rows = data.closed_signals || data.signals || [];
+      window.AkamaiDebateMetrics?.renderDebateMetrics(rows, "debate-metrics-card");
+    } catch {
+      const el = document.getElementById("dm-overall");
+      if (el) el.textContent = "Metrics unavailable";
+    }
+  });
+</script>
 </body>
 </html>
