@@ -10946,5 +10946,24 @@
   };
 })();
 </script>
+
+<script>
+(function () {
+  /* === AUTO_HOOK_STRICT_LIMIT_CARD === */
+  window.applyStrictWaitGate = function (d) {
+    if (!d || typeof d !== "object") return d;
+    const rr1 = Number(d.rr_to_tp1 ?? d.rr1 ?? 0);
+    const score = Number(d.score ?? 0);
+    const side = String(d.side || d.bias || "").toUpperCase();
+    const valid = (side === "BUY" || side === "SELL") && rr1 >= 1.5 && score >= 6;
+    if (!valid) {
+      d.side = "WAIT";
+      d.bias = "WAIT";
+      d.status = "WAIT";
+    }
+    return d;
+  };
+})();
+</script>
 </body>
 </html>
