@@ -10550,5 +10550,45 @@
   };
 })();
 </script>
+
+<script>
+(function () {
+  /* === STICKY_LIMIT_RADAR_UI === */
+  const KEY = "akamai_pinned_limit_radar_v1";
+  const TTL_MS = 30 * 60 * 1000;
+
+  function loadPinned() {
+    try {
+      const raw = sessionStorage.getItem(KEY);
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      if (!obj || Date.now() - (obj.ts || 0) > TTL_MS) return null;
+      return obj.radar || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function savePinned(radar) {
+    try {
+      sessionStorage.setItem(KEY, JSON.stringify({ ts: Date.now(), radar }));
+    } catch (_) {}
+  }
+
+  const prevRadarFn = window.syncLimitRadarCard;
+  window.syncLimitRadarCard = function (radar) {
+    if (!radar || typeof radar !== "object") return;
+    const prev = loadPinned();
+    const sameBias = prev && prev.bias === radar.bias;
+    const prevMid = Number(prev && prev.limit_midpoint || 0);
+    const newMid = Number(radar.limit_midpoint || 0);
+    const drift = prevMid > 0 && newMid > 0 ? Math.abs(newMid - prevMid) / prevMid : 1;
+
+    const chosen = (sameBias && drift <= 0.0035) ? prev : radar;
+    savePinned(chosen);
+    if (typeof prevRadarFn === "function") prevRadarFn(chosen);
+  };
+})();
+</script>
 </body>
 </html>

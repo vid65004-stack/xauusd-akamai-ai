@@ -979,3 +979,53 @@ def filter_aplus_limit_only(radar: dict, min_rr: float = 1.5, min_score: int = 6
     if rr < min_rr or score < min_score:
         return None
     return radar
+
+
+# === STICKY_LIMIT_ZONE_RADAR ===
+def pin_limit_zone(
+    prev_radar: dict | None,
+    new_radar: dict | None,
+    spot: float,
+    sl: float = 0.0,
+    tp2: float = 0.0,
+    max_drift_pct: float = 0.0035,
+) -> dict | None:
+    """
+    Radar-only sticky zone helper so strong limit levels do not jitter every scan.
+    Does NOT modify MT5 execution guardrails.
+    """
+    if not isinstance(new_radar, dict):
+        return prev_radar
+
+    new_bias = str(new_radar.get("bias") or "").upper()
+    if not isinstance(prev_radar, dict):
+        pinned = dict(new_radar)
+        pinned["zone_pinned"] = True
+        return pinned
+
+    prev_bias = str(prev_radar.get("bias") or "").upper()
+    prev_mid = float(prev_radar.get("limit_midpoint") or 0.0)
+    new_mid = float(new_radar.get("limit_midpoint") or 0.0)
+
+    bias_flipped = bool(prev_bias and new_bias and prev_bias != new_bias)
+    hit_sl = bool(sl > 0 and ((prev_bias == "BUY" and spot <= sl) or (prev_bias == "SELL" and spot >= sl)))
+    hit_tp2 = bool(tp2 > 0 and ((prev_bias == "BUY" and spot >= tp2) or (prev_bias == "SELL" and spot <= tp2)))
+
+    if bias_flipped or hit_sl or hit_tp2:
+        pinned = dict(new_radar)
+        pinned["zone_pinned"] = False
+        pinned["repin_reason"] = "bias_flip" if bias_flipped else ("hit_sl" if hit_sl else "hit_tp2")
+        return pinned
+
+    if prev_mid > 0 and new_mid > 0:
+        drift = abs(new_mid - prev_mid) / prev_mid
+        if drift <= max_drift_pct:
+            kept = dict(prev_radar)
+            kept["score"] = max(int(prev_radar.get("score") or 0), int(new_radar.get("score") or 0))
+            kept["radar_status"] = new_radar.get("radar_status") or prev_radar.get("radar_status")
+            kept["zone_pinned"] = True
+            return kept
+
+    pinned = dict(new_radar)
+    pinned["zone_pinned"] = True
+    return pinned
