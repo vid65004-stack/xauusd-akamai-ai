@@ -10743,23 +10743,5 @@
   }
 })();
 </script>
-
-<script>
-(function () {
-  /* === SPLASH_FAILSAFE_V1 === */
-  function clearSplash() {
-    document.querySelectorAll("[id*='splash'], [class*='splash'], [id*='preloader'], [class*='preloader']").forEach((el) => {
-      const r = el.getBoundingClientRect();
-      if (r.width > window.innerWidth * 0.6 && r.height > window.innerHeight * 0.6) {
-        el.style.opacity = "0";
-        el.style.pointerEvents = "none";
-        setTimeout(() => { el.style.display = "none"; }, 200);
-      }
-    });
-  }
-  window.addEventListener("load", () => setTimeout(clearSplash, 1200), { once: true });
-  setTimeout(clearSplash, 4500);
-})();
-</script>
 </body>
 </html>
