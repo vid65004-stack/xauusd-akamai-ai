@@ -1029,3 +1029,33 @@ def pin_limit_zone(
     pinned = dict(new_radar)
     pinned["zone_pinned"] = True
     return pinned
+
+
+# === SYMBOL_DRIFT_PIN_HELPER ===
+def get_symbol_drift_tolerance(symbol: str) -> float:
+    sym = str(symbol or "").upper()
+    if "BTC" in sym:
+        return 0.0060
+    if "XAU" in sym or "GOLD" in sym:
+        return 0.0020
+    return 0.0035
+
+def pin_limit_zone_by_symbol(
+    prev_radar: dict | None,
+    new_radar: dict | None,
+    symbol: str,
+    spot: float,
+    sl: float = 0.0,
+    tp2: float = 0.0,
+) -> dict | None:
+    tol = get_symbol_drift_tolerance(symbol)
+    if "pin_limit_zone" in globals():
+        return pin_limit_zone(
+            prev_radar=prev_radar,
+            new_radar=new_radar,
+            spot=spot,
+            sl=sl,
+            tp2=tp2,
+            max_drift_pct=tol,
+        )
+    return new_radar

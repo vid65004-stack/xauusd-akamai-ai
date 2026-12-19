@@ -10590,5 +10590,74 @@
   };
 })();
 </script>
+
+<script>
+(function () {
+  /* === SYMBOL_DRIFT_AND_CLEAR_PIN === */
+  const KEY = "akamai_pinned_limit_radar_v1";
+  const TTL_MS = 30 * 60 * 1000;
+
+  function driftForSymbol(sym) {
+    const s = String(sym || "").toUpperCase();
+    if (s.includes("BTC")) return 0.006;
+    if (s.includes("XAU") || s.includes("GOLD")) return 0.002;
+    return 0.0035;
+  }
+
+  function clearPinnedLimitRadar() {
+    try { sessionStorage.removeItem(KEY); } catch (_) {}
+    const btn = document.getElementById("clear-pin-btn");
+    if (btn) btn.dataset.pinned = "0";
+  }
+  window.clearPinnedLimitRadar = clearPinnedLimitRadar;
+
+  function ensureClearButton() {
+    if (document.getElementById("clear-pin-btn")) return;
+    const host = document.getElementById("bias-gate-bar") || document.body;
+    const btn = document.createElement("button");
+    btn.id = "clear-pin-btn";
+    btn.type = "button";
+    btn.textContent = "Clear Pin";
+    btn.style.cssText = "padding:3px 8px;border-radius:6px;border:1px solid #334155;background:#111827;color:#e2e8f0;font-size:11px;cursor:pointer;";
+    btn.addEventListener("click", () => {
+      clearPinnedLimitRadar();
+      btn.textContent = "Pin Cleared";
+      setTimeout(() => { btn.textContent = "Clear Pin"; }, 1200);
+    });
+    host.appendChild(btn);
+  }
+
+  const prevFn = window.syncLimitRadarCard;
+  window.syncLimitRadarCard = function (radar) {
+    ensureClearButton();
+    if (!radar || typeof radar !== "object") return;
+
+    let prev = null;
+    try {
+      const raw = sessionStorage.getItem(KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Date.now() - (parsed.ts || 0) <= TTL_MS) prev = parsed.radar;
+      }
+    } catch (_) {}
+
+    const sym = radar.symbol || (prev && prev.symbol) || "";
+    const tol = driftForSymbol(sym);
+    const sameBias = prev && prev.bias === radar.bias;
+    const prevMid = Number(prev && prev.limit_midpoint || 0);
+    const newMid = Number(radar.limit_midpoint || 0);
+    const drift = (prevMid > 0 && newMid > 0) ? Math.abs(newMid - prevMid) / prevMid : 1;
+
+    const chosen = (sameBias && drift <= tol) ? prev : radar;
+    try {
+      sessionStorage.setItem(KEY, JSON.stringify({ ts: Date.now(), radar: chosen }));
+    } catch (_) {}
+
+    if (typeof prevFn === "function") prevFn(chosen);
+  };
+
+  window.addEventListener("DOMContentLoaded", ensureClearButton);
+})();
+</script>
 </body>
 </html>
