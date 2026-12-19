@@ -11035,5 +11035,102 @@
   setInterval(syncBuySellLimitBadges, 2000);
 })();
 </script>
+
+<script>
+(function () {
+  /* === UI_LIMIT_FREEZE_15M === */
+  const TTL_MS = 15 * 60 * 1000;
+  const KEY = "akamai_limit_freeze_v1";
+
+  function loadFreeze() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      if (!obj || Date.now() > obj.expiresAt) {
+        localStorage.removeItem(KEY);
+        return null;
+      }
+      return obj;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveFreeze(data) {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({
+        expiresAt: Date.now() + TTL_MS,
+        data
+      }));
+    } catch (_) {}
+  }
+
+  function attachFreezeBar() {
+    const cards = document.querySelectorAll("div, section");
+    cards.forEach((el) => {
+      if (el.dataset.freezeBarAttached === "1") return;
+      const txt = el.textContent || "";
+      if (!txt.includes("ENTRY TRIGGER")) return;
+
+      const bar = document.createElement("div");
+      bar.style.cssText = "display:flex;gap:8px;align-items:center;margin-top:8px;font-size:12px;";
+
+      const btnPin = document.createElement("button");
+      btnPin.type = "button";
+      btnPin.textContent = "Pin Limit 15m";
+      btnPin.style.cssText = "padding:4px 10px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;cursor:pointer;";
+
+      const btnClear = document.createElement("button");
+      btnClear.type = "button";
+      btnClear.textContent = "Unpin";
+      btnClear.style.cssText = "padding:4px 10px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#fde68a;cursor:pointer;";
+
+      const status = document.createElement("span");
+      status.style.color = "#94a3b8";
+
+      function refreshStatus() {
+        const f = loadFreeze();
+        if (f) {
+          const mins = Math.max(1, Math.ceil((f.expiresAt - Date.now()) / 60000));
+          status.textContent = `Pinned (~${mins}m left)`;
+        } else {
+          status.textContent = "Live auto-update";
+        }
+      }
+
+      btnPin.addEventListener("click", () => {
+        const mRange = txt.match(/\$[\d,]+(?:\.\d+)?\s*[–-]\s*\$[\d,]+(?:\.\d+)?/);
+        const mSl = txt.match(/STOP LOSS[\s\S]{0,60}?(\$[\d,]+(?:\.\d+)?)/i);
+        const mTp = txt.match(/TP1[\s\S]{0,60}?(\$[\d,]+(?:\.\d+)?)/i);
+        saveFreeze({
+          range: mRange ? mRange[0] : "",
+          sl: mSl ? mSl[1] : "",
+          tp1: mTp ? mTp[1] : ""
+        });
+        refreshStatus();
+      });
+
+      btnClear.addEventListener("click", () => {
+        localStorage.removeItem(KEY);
+        refreshStatus();
+      });
+
+      refreshStatus();
+      bar.appendChild(btnPin);
+      bar.appendChild(btnClear);
+      bar.appendChild(status);
+      el.appendChild(bar);
+      el.dataset.freezeBarAttached = "1";
+    });
+  }
+
+  new MutationObserver(attachFreezeBar).observe(
+    document.body || document.documentElement,
+    { childList: true, subtree: true }
+  );
+  setTimeout(attachFreezeBar, 700);
+})();
+</script>
 </body>
 </html>
