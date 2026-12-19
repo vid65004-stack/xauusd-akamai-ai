@@ -10494,5 +10494,41 @@
   });
 })();
 </script>
+
+<script>
+(function () {
+  /* === CLEAN_WAIT_FULL_COLLAPSE === */
+  function collapseWaitCardCompletely() {
+    if (!document.body) return;
+    const text = document.body.innerText || "";
+    const isWaitNotEntry = /WAIT\s*•\s*NOT AT ENTRY/i.test(text) || /R:R\s*—\s*to\s*TP1/i.test(text);
+
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+
+    for (const n of nodes) {
+      const raw = (n.nodeValue || "").trim();
+      if (/Locked Setup\s*\(/i.test(raw) || /stay fixed for 15m/i.test(raw)) {
+        const row = n.parentElement && (n.parentElement.closest("div,p,li") || n.parentElement);
+        if (row) row.style.display = "none";
+        n.nodeValue = "";
+      } else if (isWaitNotEntry && /^\$[0-9,]+\.[0-9]+$/.test(raw)) {
+        n.nodeValue = "—";
+      }
+    }
+  }
+
+  let t = null;
+  const obs = new MutationObserver(() => {
+    clearTimeout(t);
+    t = setTimeout(collapseWaitCardCompletely, 120);
+  });
+  window.addEventListener("DOMContentLoaded", () => {
+    collapseWaitCardCompletely();
+    obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+})();
+</script>
 </body>
 </html>
