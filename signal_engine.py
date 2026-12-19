@@ -1120,6 +1120,7 @@ def build_strong_limit_plan(
 
 # === PERSISTENT_ENTRY_LOCK_HELPER ===
 import json, time
+from pathlib import Path
 
 _ENTRY_LOCK_FILE = Path(r"D:\xauusd_signal_desk\.state\entry_locks.json")
 

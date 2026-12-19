@@ -10615,5 +10615,98 @@
   setInterval(() => checkAndExpirePin(), 30000);
 })();
 </script>
+
+<script>
+(function () {
+  /* === UNIFIED_LIMIT_PIN_STORE === */
+  const PREFIX = "akamai_limit_lock_v1_";
+  const TF_MS = { M1: 60e3, M5: 300e3, M15: 900e3, M30: 1800e3, H1: 3600e3, H4: 14400e3 };
+
+  function keyFor(sym, tf) {
+    return PREFIX + String(sym || "XAUUSD").toUpperCase() + "_" + String(tf || "M15").toUpperCase();
+  }
+
+  function driftFor(sym) {
+    const s = String(sym || "").toUpperCase();
+    if (s.includes("BTC")) return 0.006;
+    if (s.includes("XAU") || s.includes("GOLD")) return 0.002;
+    return 0.0035;
+  }
+
+  function readRecord(sym, tf) {
+    try {
+      const raw = localStorage.getItem(keyFor(sym, tf));
+      if (!raw) return null;
+      const rec = JSON.parse(raw);
+      const maxAge = (TF_MS[String(tf || "M15").toUpperCase()] || 900e3) * 3;
+      if (!rec || !rec.ts || (Date.now() - rec.ts) >= maxAge) {
+        localStorage.removeItem(keyFor(sym, tf));
+        return null;
+      }
+      return rec;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  window.clearPinnedLimitRadar = function () {
+    try {
+      sessionStorage.removeItem("akamai_pinned_limit_radar_v1");
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith("akamai_entry_lock_v1_") || k.startsWith(PREFIX))
+        .forEach((k) => localStorage.removeItem(k));
+    } catch (_) {}
+    const btn = document.getElementById("clear-pin-btn");
+    if (btn) {
+      btn.textContent = "Pin Cleared";
+      setTimeout(() => { btn.textContent = "Clear Pin"; }, 1200);
+    }
+  };
+
+  window.checkAndExpirePin = function (timeframe) {
+    try {
+      const tf = String(timeframe || "M15").toUpperCase();
+      const maxAge = (TF_MS[tf] || 900e3) * 3;
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith(PREFIX))
+        .forEach((k) => {
+          const rec = JSON.parse(localStorage.getItem(k) || "null");
+          if (!rec || !rec.ts || (Date.now() - rec.ts) >= maxAge) {
+            localStorage.removeItem(k);
+          }
+        });
+    } catch (_) {}
+  };
+
+  const prevSync = window.syncLimitRadarCard;
+  window.syncLimitRadarCard = function (radar) {
+    if (!radar || typeof radar !== "object") return;
+    const sym = String(radar.symbol || "XAUUSD").toUpperCase();
+    const tf = String(radar.timeframe || "M15").toUpperCase();
+    const side = String(radar.bias || radar.side || "").toUpperCase();
+    const mid = Number(radar.limit_midpoint || radar.entry_midpoint || 0);
+    const prev = readRecord(sym, tf);
+
+    let chosen = radar;
+    if (prev && prev.side === side && prev.mid > 0 && mid > 0) {
+      const drift = Math.abs(mid - prev.mid) / prev.mid;
+      if (drift <= driftFor(sym)) {
+        chosen = Object.assign({}, radar, prev.radar || {});
+      }
+    }
+
+    try {
+      localStorage.setItem(keyFor(sym, tf), JSON.stringify({
+        ts: (prev && prev.side === side && chosen === (prev.radar || chosen)) ? prev.ts : Date.now(),
+        side,
+        mid: Number(chosen.limit_midpoint || mid || 0),
+        radar: chosen,
+      }));
+    } catch (_) {}
+
+    if (typeof prevSync === "function") prevSync(chosen);
+  };
+})();
+</script>
 </body>
 </html>
