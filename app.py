@@ -1416,3 +1416,4 @@ if __name__ == "__main__":
     start_daily_journal_pro(state, lock)
     threading.Thread(target=scan_forever, daemon=True).start()
     app.run(host="127.0.0.1", port=5000, debug=False)
+    
