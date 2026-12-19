@@ -1187,3 +1187,41 @@ def lock_entry_by_symbol_tf(
         store[key] = record
         _ENTRY_LOCK_FILE.write_text(json.dumps(store, indent=2), encoding="utf-8")
     return record
+
+
+# === LIMIT_PIN_EXPIRY_HELPER ===
+import time as _time
+
+_TF_SECONDS = {
+    "M1": 60,
+    "M5": 300,
+    "M15": 900,
+    "M30": 1800,
+    "H1": 3600,
+    "H4": 14400,
+    "D1": 86400,
+}
+
+def expire_limit_pin_if_stale(
+    pin_record: dict | None,
+    timeframe: str = "M15",
+    max_candles: int = 3,
+    session_tag: str = "",
+    now_ts: float | None = None,
+) -> dict | None:
+    if not isinstance(pin_record, dict):
+        return None
+    now = float(now_ts if now_ts is not None else _time.time())
+    ts = float(pin_record.get("ts") or 0.0)
+    tf_sec = _TF_SECONDS.get(str(timeframe or "M15").upper(), 900)
+    max_age = tf_sec * max(1, int(max_candles))
+
+    if ts <= 0 or (now - ts) >= max_age:
+        return None
+
+    prev_session = str(pin_record.get("session") or "").upper()
+    cur_session = str(session_tag or "").upper()
+    if prev_session and cur_session and prev_session != cur_session:
+        return None
+
+    return pin_record

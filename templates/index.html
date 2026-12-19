@@ -10590,5 +10590,30 @@
   };
 })();
 </script>
+
+<script>
+(function () {
+  /* === AUTO_EXPIRE_PIN_UI === */
+  const KEY = "akamai_pinned_limit_radar_v1";
+  const TF_MS = { M1: 60e3, M5: 300e3, M15: 900e3, M30: 1800e3, H1: 3600e3 };
+
+  function checkAndExpirePin(timeframe) {
+    try {
+      const raw = sessionStorage.getItem(KEY);
+      if (!raw) return;
+      const obj = JSON.parse(raw);
+      const tf = String(timeframe || (obj && obj.radar && obj.radar.timeframe) || "M15").toUpperCase();
+      const maxAge = (TF_MS[tf] || 900e3) * 3;
+      if (!obj || !obj.ts || (Date.now() - obj.ts) >= maxAge) {
+        sessionStorage.removeItem(KEY);
+        if (typeof window.clearPinnedLimitRadar === "function") window.clearPinnedLimitRadar();
+      }
+    } catch (_) {}
+  }
+
+  window.checkAndExpirePin = checkAndExpirePin;
+  setInterval(() => checkAndExpirePin(), 30000);
+})();
+</script>
 </body>
 </html>
