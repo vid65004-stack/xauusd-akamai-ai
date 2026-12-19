@@ -10965,5 +10965,34 @@
   };
 })();
 </script>
+
+<script>
+(function () {
+  /* === DOM_BRIDGE_STRICT_LIMIT_CARD === */
+  function tagWaitGateOnCards() {
+    const cards = document.querySelectorAll("div, section");
+    cards.forEach((el) => {
+      if (el.dataset.akamaiWaitTagged === "1") return;
+      const txt = el.textContent || "";
+      if (txt.includes("Both engines aligned") && txt.includes("ENTRY TRIGGER")) {
+        const m = txt.match(/R:R\s*1:(\d+(?:\.\d+)?)/i);
+        const rr = m ? Number(m[1]) : 0;
+        const badge = el.querySelector("span, div");
+        if (rr > 0 && rr < 1.5 && !el.querySelector(".akamai-gate-note")) {
+          const note = document.createElement("div");
+          note.className = "akamai-gate-note";
+          note.style.cssText = "margin-top:8px;padding:6px 10px;border-radius:6px;background:#1e293b;color:#fde68a;font-size:12px;border:1px solid #475569;";
+          note.textContent = `WAIT GATE: R:R 1:${rr} < 1.5 (blocked from 2x2 A+ LIMIT card)`;
+          el.appendChild(note);
+          el.dataset.akamaiWaitTagged = "1";
+        }
+      }
+    });
+  }
+  const obs = new MutationObserver(() => tagWaitGateOnCards());
+  obs.observe(document.body || document.documentElement, { childList: true, subtree: true });
+  setTimeout(tagWaitGateOnCards, 800);
+})();
+</script>
 </body>
 </html>
