@@ -10347,5 +10347,40 @@
 
 <span id="limit-radar-badge" style="padding:3px 8px;border-radius:6px;background:#0f172a;color:#34d399;font-size:12px;">RADAR: SCANNING</span>
 <div id="bias-gate-bar" style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;font-size:12px;"><span id="bias-badge" style="padding:3px 8px;border-radius:6px;background:#1e293b;color:#38bdf8;">BIAS: --</span><span id="gate-badge" style="padding:3px 8px;border-radius:6px;background:#1e293b;color:#fbbf24;">GATE: WAIT</span><span id="pattern-bonus-line" style="padding:3px 8px;border-radius:6px;background:#111827;color:#e5e7eb;">Pattern [NONE]: NO (+0)</span></div>
+
+<script>
+(function () {
+  /* === LIMIT_WATCH_DISPLAY_ADDON === */
+  function normalizeDisplaySide(payload) {
+    if (!payload || typeof payload !== "object") return payload;
+    const rawSide = (payload.bias || payload.side || payload.direction || "").toString().toUpperCase();
+    const rr = Number(payload.rr_to_tp1 ?? payload.rr ?? 0);
+    const spot = Number(payload.spot ?? payload.live_price ?? 0);
+    const zLow = Number(payload.zone_low ?? (Array.isArray(payload.zone) ? payload.zone[0] : 0));
+    const zHigh = Number(payload.zone_high ?? (Array.isArray(payload.zone) ? payload.zone[1] : 0));
+
+    const farFromZone = spot > 0 && zLow > 0 && zHigh > 0 && (spot < zLow * 0.996 || spot > zHigh * 1.004);
+    const weakRR = rr > 0 && rr < 1.2;
+
+    if ((rawSide.includes("BUY") || rawSide.includes("SELL")) && (farFromZone || weakRR)) {
+      payload.display_status = "LIMIT WATCH";
+      payload.gate_reason = payload.gate_reason || payload.guard_reason || (weakRR ? "RR_BELOW_1.2" : "FAR_FROM_ZONE");
+    }
+    return payload;
+  }
+
+  const origBiasGate = window.syncBiasGateCard;
+  window.syncBiasGateCard = function (payload) {
+    const norm = normalizeDisplaySide(Object.assign({}, payload || {}));
+    const gateEl = document.getElementById("gate-badge");
+    if (typeof origBiasGate === "function") origBiasGate(norm);
+    if (gateEl && norm && norm.display_status === "LIMIT WATCH") {
+      gateEl.textContent = "GATE: LIMIT WATCH" + (norm.gate_reason ? " (" + norm.gate_reason + ")" : "");
+    }
+  };
+
+  window.normalizeDisplaySide = normalizeDisplaySide;
+})();
+</script>
 </body>
 </html>
