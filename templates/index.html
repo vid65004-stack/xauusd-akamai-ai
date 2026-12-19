@@ -10649,5 +10649,35 @@
   setTimeout(maskWaitLimits, 2500);
 })();
 </script>
+
+<script>
+(function () {
+  /* === HIDE_WAIT_LIMIT_SETUP_V2 === */
+  function hideWaitGrid() {
+    document.querySelectorAll("div, section, article").forEach((card) => {
+      const txt = (card.innerText || "");
+      if (!txt.includes("ENTRY TRIGGER") || !txt.includes("STOP LOSS") || !txt.includes("TP1")) return;
+      if (!/(^|\s)WAIT(\s|·|$)/m.test(txt)) return;
+      card.querySelectorAll("div").forEach((box) => {
+        const t = (box.innerText || "").trim();
+        if (box.children.length <= 4 && t.length < 180 && (
+          /^ENTRY\b/i.test(t) || /^STOP LOSS\b/i.test(t) || /^TP1\b/i.test(t)
+        )) {
+          box.style.display = "none";
+        }
+      });
+    });
+  }
+  [400, 1200, 2500, 5000].forEach((ms) => setTimeout(hideWaitGrid, ms));
+  const origFetch = window.fetch;
+  if (origFetch) {
+    window.fetch = async (...args) => {
+      const res = await origFetch(...args);
+      setTimeout(hideWaitGrid, 250);
+      return res;
+    };
+  }
+})();
+</script>
 </body>
 </html>
