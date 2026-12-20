@@ -6,6 +6,7 @@ Additive K-SNR Auto Signal Blueprint (/api/ksnr_signal) for AKAMAI AI SIGNAL.
   - Only outputs BUY/SELL Market Orders on high-confluence A+ setups (Liquidity Sweep or aligned Trend + HTF + Volume + RSI).
   - Only outputs BUY LIMIT / SELL LIMIT when HTF trend is clear and price is approaching a verified K-SNR zone.
 - Supports 4 selectable entry strategies: instant, tight_sl, mtf, vip_pro.
+- Lock (15m), Cooldown (300s), $3.00 gap, Same-Candle, and Guard filters REMOVED.
 """
 import datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -626,7 +627,6 @@ def _analyze_killzone_and_asia(m15_c, spot):
 
     asia_sweep = ""
     if m15_c and len(m15_c) >= 24:
-        # Use earlier 16 bars as proxy Asian range if timestamps are absent
         asia_bars = []
         today_str = now_kh.strftime("%Y-%m-%d")
         for c in m15_c[:-4]:
@@ -664,28 +664,24 @@ def _find_fvg_and_ob(m15_c, side, spot, atr):
     for i in range(len(bars) - 1, 1, -1):
         c0, c1, c2 = bars[i - 2], bars[i - 1], bars[i]
         if side == "BUY":
-            # Bullish FVG: c0.high < c2.low
             if c0["high"] < c2["low"]:
                 mid = (c0["high"] + c2["low"]) / 2.0
                 if mid <= spot and (spot - mid) <= max_dist:
                     best_px = mid
                     best_lbl = "M15 Bullish FVG"
                     break
-            # Bullish OB: bearish c1 followed by strong bullish c2
             if c1["close"] < c1["open"] and c2["close"] > c1["high"]:
                 mid = (c1["open"] + c1["low"]) / 2.0
                 if mid <= spot and (spot - mid) <= max_dist and best_px is None:
                     best_px = mid
                     best_lbl = "M15 Bullish Order Block"
         else:
-            # Bearish FVG: c0.low > c2.high
             if c0["low"] > c2["high"]:
                 mid = (c0["low"] + c2["high"]) / 2.0
                 if mid >= spot and (mid - spot) <= max_dist:
                     best_px = mid
                     best_lbl = "M15 Bearish FVG"
                     break
-            # Bearish OB: bullish c1 followed by strong bearish c2
             if c1["close"] > c1["open"] and c2["close"] < c1["low"]:
                 mid = (c1["open"] + c1["high"]) / 2.0
                 if mid >= spot and (mid - spot) <= max_dist and best_px is None:
@@ -719,7 +715,6 @@ def _get_dxy_bias():
 def _dxy_alignment_note(disp_sym, side, dxy_bias, dxy_px):
     if dxy_bias == "FLAT" or side not in ("BUY", "SELL"):
         return "", False
-    # Inverse USD pairs vs Direct USD pairs
     inv_syms = ("XAUUSD", "XAGUSD", "EURUSD", "GBPUSD", "BTC", "ETH", "SOL", "BNB", "XRP")
     if disp_sym in inv_syms:
         aligned = (side == "BUY" and dxy_bias == "DOWN") or (side == "SELL" and dxy_bias == "UP")
@@ -748,9 +743,6 @@ def _check_spread_and_chop(sym, h1_adx, atr, is_dead):
     except Exception:
         pass
     return warns
-
-
-_TERMINAL_SETUP_LOCK = {}
 
 
 def _build_chart_terminal_signal(
@@ -814,34 +806,11 @@ def _build_chart_terminal_signal(
         tp2_d = round(sl_dist * 1.8, dec)
         tp3_d = round(sl_dist * 2.5, dec)
 
-    # Check if we have an active locked setup (keeps Entry/SL/TP fixed for 15m unless invalidated)
-    lock_key = (disp_sym, tf_label.upper())
-    now_ts = time.time()
-    locked_obj = _TERMINAL_SETUP_LOCK.get(lock_key)
-    use_locked = False
-    if locked_obj and now_ts < locked_obj.get("expires_at", 0) and locked_obj.get("h1_bias") == h1_bias and locked_obj.get("side") == side:
-        l_sl = locked_obj.get("sl")
-        l_tp2 = locked_obj.get("tp2")
-        if side == "BUY" and l_sl is not None and l_tp2 is not None and l_sl < spot < l_tp2:
-            use_locked = True
-        elif side == "SELL" and l_sl is not None and l_tp2 is not None and l_tp2 < spot < l_sl:
-            use_locked = True
-
     entry_low = entry_high = sl = tp1 = tp2 = tp3 = None
     order_type = "WAIT • NOT AT ENTRY"
     rr_tp1 = "—"
 
-    if use_locked:
-        entry_low = locked_obj["entry_low"]
-        entry_high = locked_obj["entry_high"]
-        sl = locked_obj["sl"]
-        tp1 = locked_obj["tp1"]
-        tp2 = locked_obj["tp2"]
-        tp3 = locked_obj["tp3"]
-        order_type = locked_obj["order_type"]
-        rr_tp1 = locked_obj["rr_tp1"]
-    elif side == "BUY":
-        # Always prefer waiting for a pullback (FVG/OB -> EMA9/21 pullback zone -> ATR pullback)
+    if side == "BUY":
         use_fvg = fvg_px is not None and (0.15 * m15_atr) <= (spot - fvg_px) <= (2.5 * m15_atr)
         if use_fvg:
             anchor = float(fvg_px)
@@ -862,13 +831,6 @@ def _build_chart_terminal_signal(
         tp3 = round(anchor + tp3_d, dec)
         order_type = f"BUY LIMIT • WAIT PULLBACK ({pb_src})" if is_limit else f"BUY @ PULLBACK ZONE ({pb_src})"
         rr_tp1 = f"1:{round(tp1_d / max(sl_dist, 1e-6), 2)}"
-        _TERMINAL_SETUP_LOCK[lock_key] = {
-            "side": side, "h1_bias": h1_bias, "expires_at": now_ts + 900,
-            "entry_low": entry_low, "entry_high": entry_high,
-            "sl": sl, "tp1": tp1, "tp2": tp2, "tp3": tp3,
-            "order_type": order_type, "rr_tp1": rr_tp1,
-            "locked_at": now_ict,
-        }
     elif side == "SELL":
         use_fvg = fvg_px is not None and (0.15 * m15_atr) <= (fvg_px - spot) <= (2.5 * m15_atr)
         if use_fvg:
@@ -890,13 +852,6 @@ def _build_chart_terminal_signal(
         tp3 = round(anchor - tp3_d, dec)
         order_type = f"SELL LIMIT • WAIT PULLBACK ({pb_src})" if is_limit else f"SELL @ PULLBACK ZONE ({pb_src})"
         rr_tp1 = f"1:{round(tp1_d / max(sl_dist, 1e-6), 2)}"
-        _TERMINAL_SETUP_LOCK[lock_key] = {
-            "side": side, "h1_bias": h1_bias, "expires_at": now_ts + 900,
-            "entry_low": entry_low, "entry_high": entry_high,
-            "sl": sl, "tp1": tp1, "tp2": tp2, "tp3": tp3,
-            "order_type": order_type, "rr_tp1": rr_tp1,
-            "locked_at": now_ict,
-        }
 
     notes = []
     if side == "WAIT":
@@ -913,8 +868,6 @@ def _build_chart_terminal_signal(
         notes.append(f"TRIGGERED: H1 ({macro_label}) + M15 EMA9/EMA21 aligned with ADX {h1_adx:.0f}.")
         if "WAIT PULLBACK" in str(order_type):
             notes.append(f"⏳ WAIT PULLBACK: Set {side} LIMIT at ${entry_low:,.{dec}f}–${entry_high:,.{dec}f} (do not chase current spot ${spot:,.{dec}f}).")
-        if use_locked and locked_obj:
-            notes.append(f"🔒 Locked Setup (from {locked_obj.get('locked_at', now_ict)}): Entry/SL/TP stay fixed for 15m unless SL/TP2 hit or H1 flips.")
 
     if use_ai:
         try:
@@ -1039,7 +992,6 @@ def _build_chart_analyzer_limit(sym):
     sw_high = max(c["high"] for c in m15_c[-24:])
     sw_low = min(c["low"] for c in m15_c[-24:])
 
-    # Determine directional bias (H1 primary, M15 tie-breaker)
     if h1_ema9 >= h1_ema21 and h1_adx >= 16:
         side = "BUY"
         h1_lbl = "H1 Bullish"
@@ -1072,7 +1024,6 @@ def _build_chart_analyzer_limit(sym):
         score += 1
 
     if side == "BUY":
-        # Prefer FVG / Order Block Sniper Zone if valid below spot
         base_lim = min(spot - atr * 0.35, max(sw_low, m15_ema21 - atr * 0.25))
         if fvg_px and fvg_px < spot - atr * 0.15:
             base_lim = fvg_px
@@ -1086,7 +1037,6 @@ def _build_chart_analyzer_limit(sym):
         tp1 = round(limit_px + sl_dist * 1.05, dec)
         tp2 = round(limit_px + sl_dist * 1.52, dec)
         tp3 = round(limit_px + sl_dist * 1.88, dec)
-        macro_warn = ""
         swing_txt = "M15 Demand / Swing Low"
     else:
         base_lim = max(spot + atr * 0.35, min(sw_high, m15_ema21 + atr * 0.25))
@@ -1102,7 +1052,6 @@ def _build_chart_analyzer_limit(sym):
         tp1 = round(limit_px - sl_dist * 1.05, dec)
         tp2 = round(limit_px - sl_dist * 1.52, dec)
         tp3 = round(limit_px - sl_dist * 1.88, dec)
-        macro_warn = ""
         swing_txt = "M15 Supply / Swing High"
 
     fmt = lambda v: f"${v:,.{dec}f}"
@@ -1239,112 +1188,15 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
     return bp
 
 
-# === APPEND ONLY: Anti-Overlap Guard (300s, $3.00 gap, same-candle) + HTF Bullish SELL CHoCH/BoS Filter ===
-_PRO_GUARD_HISTORY = {}
-
-
-def _pro_has_bearish_choch_or_bos(symbol, tf_label="M15", lookback=12):
-    """Return True if closed bars broke below the recent swing low (bearish CHoCH/BoS)."""
-    try:
-        tf = TF_MAP.get(str(tf_label).upper(), mt5.TIMEFRAME_M15)
-        rates = mt5.copy_rates_from_pos(symbol, tf, 0, lookback + 6)
-        if rates is None or len(rates) < 6:
-            return False
-        lows = [float(r["low"]) for r in rates]
-        closes = [float(r["close"]) for r in rates]
-        recent_swing_low = min(lows[-(lookback + 1):-1])
-        return (closes[-1] < recent_swing_low) or (lows[-1] < recent_swing_low)
-    except Exception:
-        return False
-
-
-def _pro_current_candle_ts(symbol, tf_label="M15"):
-    try:
-        tf = TF_MAP.get(str(tf_label).upper(), mt5.TIMEFRAME_M15)
-        rates = mt5.copy_rates_from_pos(symbol, tf, 0, 2)
-        if rates is not None and len(rates) >= 1:
-            return int(rates[-1]["time"])
-    except Exception:
-        pass
-    return None
-
-
-def _apply_pro_ksnr_guard(res, symbol, tf_label="M15", cooldown_seconds=300, min_price_distance=3.0):
+# === Lock / Cooldown / Guard REMOVED (Pass-through) ===
+def _apply_pro_ksnr_guard(res, symbol, tf_label="M15", cooldown_seconds=0, min_price_distance=0.0):
     """
-    Append-only non-destructive guard for /api/ksnr_signal and /api/analyze_charts_pro.
-    Preserves all original response keys while blocking:
-      - SELL during HTF Bullish without bearish CHoCH/BoS
-      - Same-candle duplicate signals
-      - Same-side signals within 300s cooldown
-      - Same-side signals within $3.00 price distance (on Gold)
+    Guard, Cooldown (300s), $3.00 gap, Same-Candle, and HTF Bullish SELL block removed.
+    Passes signals straight through unchanged.
     """
     if not isinstance(res, dict) or not res.get("ok"):
         return res
-
-    raw_side = str(res.get("side") or "WAIT").strip().upper()
-    if raw_side not in ("BUY", "SELL"):
-        return res
-
     out = dict(res)
-    now_t = time.time()
-    disp = str(res.get("symbol") or symbol).strip().upper()
-    entry_px = res.get("entry")
-    if entry_px is None and res.get("entry_low") is not None and res.get("entry_high") is not None:
-        entry_px = (float(res["entry_low"]) + float(res["entry_high"])) / 2.0
-    elif entry_px is None:
-        entry_px = res.get("spot")
-
-    # 1. HTF Bullish filter for SELL without bearish CHoCH/BoS
-    if raw_side == "SELL":
-        try:
-            htf = _htf_bias(symbol, tf_label)
-            if htf > 0 and not _pro_has_bearish_choch_or_bos(symbol, tf_label):
-                out["side"] = "WAIT"
-                out["order_type"] = "WAIT • BLOCKED (HTF BULLISH)"
-                out["guard_status"] = "BLOCKED"
-                out["guard_reason"] = "BLOCK_SELL_HTF_BULLISH_NO_BEARISH_CHOCH_BOS"
-                notes = list(out.get("notes") or [])
-                notes.append("🛡️ Guard: Blocked SELL because H1 is Bullish with no bearish CHoCH/BoS.")
-                out["notes"] = notes
-                return out
-        except Exception:
-            pass
-
-    # 2. Anti-overlap guard: same candle, 300s cooldown, $3.00 min distance (XAUUSD)
-    key = (disp, raw_side)
-    last = _PRO_GUARD_HISTORY.get(key)
-    cur_candle_ts = _pro_current_candle_ts(symbol, tf_label)
-    if last is not None:
-        if cur_candle_ts is not None and last.get("candle_ts") == cur_candle_ts:
-            out["side"] = "WAIT"
-            out["order_type"] = "WAIT • SAME CANDLE GUARD"
-            out["guard_status"] = "BLOCKED"
-            out["guard_reason"] = f"BLOCK_SAME_CANDLE_{raw_side}"
-            return out
-
-        elapsed = now_t - float(last.get("ts") or 0.0)
-        if 0 <= elapsed < cooldown_seconds:
-            rem = int(cooldown_seconds - elapsed)
-            out["side"] = "WAIT"
-            out["order_type"] = f"WAIT • COOLDOWN {rem}s"
-            out["guard_status"] = "BLOCKED"
-            out["guard_reason"] = f"COOLDOWN_{raw_side}_{rem}S"
-            return out
-
-        if "XAU" in disp and entry_px is not None and last.get("entry") is not None:
-            if abs(float(entry_px) - float(last["entry"])) < min_price_distance:
-                out["side"] = "WAIT"
-                out["order_type"] = f"WAIT • <${min_price_distance:.2f} GAP"
-                out["guard_status"] = "BLOCKED"
-                out["guard_reason"] = f"MIN_PRICE_DIST_{raw_side}_LT_{min_price_distance:.2f}"
-                return out
-
-    # Record accepted signal
-    _PRO_GUARD_HISTORY[key] = {
-        "ts": now_t,
-        "candle_ts": cur_candle_ts,
-        "entry": float(entry_px) if entry_px is not None else None,
-    }
     out["guard_status"] = "PASSED"
-    out["guard_reason"] = "OK"
+    out["guard_reason"] = "DISABLED"
     return out
