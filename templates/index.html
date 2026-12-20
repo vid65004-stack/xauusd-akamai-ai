@@ -10715,5 +10715,58 @@
   obs.observe(card, { childList: true, subtree: true });
 })();
 </script>
+
+<script id="keepMainSignalCardV2">
+(function () {
+  /* === KEEP_MAIN_SIGNAL_CARD_V2 === */
+  var lastGoodCard = null;
+  var lastGoodHtml = "";
+  var lastGoodSide = "";
+
+  function detectSide(text) {
+    var u = (text || "").toUpperCase();
+    if (/\bWAIT\b/.test(u)) return "WAIT";
+    if (/\bBUY\b/.test(u)) return "BUY";
+    if (/\bSELL\b/.test(u)) return "SELL";
+    return "";
+  }
+
+  function findMainSignalCard() {
+    var nodes = document.querySelectorAll("div, section, article");
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (el.id === "acResultCard" || (el.closest && el.closest("#acResultCard"))) continue;
+      var t = el.innerText || "";
+      if (t.length > 2500) continue;
+      if (t.indexOf("ENTRY TRIGGER") !== -1 && t.indexOf("STOP LOSS") !== -1 && t.indexOf("Both engines aligned") !== -1) {
+        return el;
+      }
+    }
+    return null;
+  }
+
+  function syncCards() {
+    var card = findMainSignalCard();
+    if (!card) return;
+    var side = detectSide(card.innerText || "");
+    if (side === "BUY" || side === "SELL") {
+      lastGoodCard = card;
+      lastGoodHtml = card.innerHTML;
+      lastGoodSide = side;
+      return;
+    }
+    if (side === "WAIT" && lastGoodHtml && (lastGoodSide === "BUY" || lastGoodSide === "SELL")) {
+      if (card.dataset.v2Protected === "1") return;
+      card.dataset.v2Protected = "1";
+      card.innerHTML = lastGoodHtml +
+        '<div style="margin-top:10px;padding:8px 10px;border-radius:8px;background:rgba(250,204,21,0.12);border:1px solid rgba(250,204,21,0.35);color:#fde68a;font-size:0.8rem;">' +
+        '<b>Kept ' + lastGoodSide + ' Setup</b> — Latest Analyze/Poll returned WAIT (Off-Killzone / Spread).</div>';
+      setTimeout(function () { card.dataset.v2Protected = "0"; }, 300);
+    }
+  }
+
+  setInterval(syncCards, 600);
+})();
+</script>
 </body>
 </html>
