@@ -10665,5 +10665,55 @@
 })();
 </script>
 
+
+<script id="keepActiveSetupOnAnalyzeV1">
+(function () {
+  /* === KEEP_ACTIVE_SETUP_ON_ANALYZE_V1 === */
+  var card = document.getElementById("acResultCard");
+  if (!card || card.dataset.guardWrapped === "1") return;
+  card.dataset.guardWrapped = "1";
+
+  var prevSetupHtml = "";
+  var prevStatus = "";
+
+  function readStatus(el) {
+    var t = ((el && el.innerText) || "").toUpperCase();
+    if (/\bBUY\b/.test(t) && !/\bWAIT\b/.test(t)) return "BUY";
+    if (/\bSELL\b/.test(t) && !/\bWAIT\b/.test(t)) return "SELL";
+    if (/\bWAIT\b/.test(t)) return "WAIT";
+    return "";
+  }
+
+  function snapshotIfSetup() {
+    var st = readStatus(card);
+    if (st === "BUY" || st === "SELL") {
+      var html = card.innerHTML || "";
+      if (html.indexOf("STOP LOSS") !== -1 || html.indexOf("TP1") !== -1) {
+        prevSetupHtml = html;
+        prevStatus = st;
+      }
+    }
+  }
+
+  var obs = new MutationObserver(function () {
+    var nextStatus = readStatus(card);
+    if ((prevStatus === "BUY" || prevStatus === "SELL") && nextStatus === "WAIT" && prevSetupHtml) {
+      if (card.dataset.restoringLock === "1") return;
+      card.dataset.restoringLock = "1";
+      var scanNote = (card.innerText || "").trim().slice(0, 260);
+      card.innerHTML = prevSetupHtml +
+        '<div style="margin-top:10px;padding:8px 10px;border-radius:8px;background:rgba(250,204,21,0.12);border:1px solid rgba(250,204,21,0.35);color:#fde68a;font-size:0.8rem;">' +
+        '<b>Kept Locked ' + prevStatus + ' Setup</b> — Analyze returned WAIT: ' +
+        scanNote.replace(/</g, "&lt;") + '</div>';
+      setTimeout(function () { card.dataset.restoringLock = "0"; }, 120);
+      return;
+    }
+    snapshotIfSetup();
+  });
+
+  snapshotIfSetup();
+  obs.observe(card, { childList: true, subtree: true });
+})();
+</script>
 </body>
 </html>
