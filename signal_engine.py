@@ -58,6 +58,12 @@ class Settings:
     macd_fast: int = 12
     macd_slow: int = 26
     macd_signal: int = 9
+    # M1 Pro Upgrades (Spread-to-ATR Guard, Displacement FVG, Micro-Structure BOS/CHoCH, Multi-Candle Delta)
+    max_spread_atr_ratio: float = 0.25   # block M1 entry if spread > 25% of ATR(14)
+    displacement_body_ratio: float = 0.60  # strong displacement candle body >= 60%
+    w_displacement: int = 2
+    w_micro_bos: int = 2
+    w_delta_mom: int = 2
     # Money management (position sizing only)
     risk_pct: float = 1.0
 
@@ -313,6 +319,24 @@ def evaluate(m1, htf, s, last_signal_ts=None, news_mode=False, m5=None, spread=N
             "reason": f"ATR {a:.2f} is outside {s.min_atr:.2f} to {max_a:.2f}.",
         }
 
+    # 2b. Spread-to-ATR Guard (critical for M1 scalping)
+    if spread is not None and a > 0:
+        try:
+            sp_val = float(spread)
+            if sp_val > a * s.max_spread_atr_ratio:
+                return {
+                    "signal": "WAIT",
+                    "atr": a,
+                    "bull_score": 0,
+                    "bear_score": 0,
+                    "bull_triggers": 0,
+                    "bear_triggers": 0,
+                    "htf_bias": bias,
+                    "reason": f"Spread too wide for M1 ({sp_val:.2f} > {s.max_spread_atr_ratio:.0%} of ATR {a:.2f}).",
+                }
+        except (TypeError, ValueError):
+            pass
+
     # 3. Cooldown filter
     if not news_mode and last_signal_ts is not None and bar_ts is not None and s.cooldown_bars > 0:
         elapsed_bars = (bar_ts - last_signal_ts) // 60
@@ -455,6 +479,34 @@ def evaluate(m1, htf, s, last_signal_ts=None, news_mode=False, m5=None, spread=N
         vote("bull", 4, True, ict_bull_note)
     if ict_bear:
         vote("bear", 4, True, ict_bear_note)
+
+    # C12: Displacement Candle + FVG Confirmation
+    if o is not None and len(c) >= 4:
+        rng_d = max(h[-1] - l[-1], 1e-9)
+        body_d = abs(c[-1] - o[-1])
+        is_disp = (body_d / rng_d) >= s.displacement_body_ratio
+        if is_disp and c[-1] > o[-1] and l[-1] > h[-3]:
+            vote("bull", s.w_displacement, True, "Displacement + Bull FVG")
+        elif is_disp and c[-1] < o[-1] and h[-1] < l[-3]:
+            vote("bear", s.w_displacement, True, "Displacement + Bear FVG")
+
+    # C13: M1 Micro-Structure Shift (BOS / CHoCH break of recent 6-bar swing)
+    if len(c) >= 8:
+        micro_hi = max(h[-7:-1])
+        micro_lo = min(l[-7:-1])
+        if c[-1] > micro_hi and c[-2] <= micro_hi:
+            vote("bull", s.w_micro_bos, True, "M1 Micro BOS Up")
+        elif c[-1] < micro_lo and c[-2] >= micro_lo:
+            vote("bear", s.w_micro_bos, True, "M1 Micro BOS Down")
+
+    # C14: Multi-Candle Momentum (3 consecutive directional closes)
+    if o is not None and len(c) >= 4:
+        last3_bull = all(c[-i] > o[-i] for i in (1, 2, 3))
+        last3_bear = all(c[-i] < o[-i] for i in (1, 2, 3))
+        if last3_bull and c[-1] > c[-3]:
+            vote("bull", s.w_delta_mom, True, "3-Bar Bullish Momentum")
+        elif last3_bear and c[-1] < c[-3]:
+            vote("bear", s.w_delta_mom, True, "3-Bar Bearish Momentum")
 
     # Decision: strong confluence, candle direction match, and M5 + M15 alignment
     b, r = sc["bull"], sc["bear"]
