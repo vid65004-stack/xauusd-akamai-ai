@@ -6,7 +6,9 @@ Additive K-SNR Auto Signal Blueprint (/api/ksnr_signal) for AKAMAI AI SIGNAL.
   - Only outputs BUY/SELL Market Orders on high-confluence A+ setups (Liquidity Sweep or aligned Trend + HTF + Volume + RSI).
   - Only outputs BUY LIMIT / SELL LIMIT when HTF trend is clear and price is approaching a verified K-SNR zone.
 - Supports 4 selectable entry strategies: instant, tight_sl, mtf, vip_pro.
-- Lock (15m) applies ONLY to Limit prices (no WAIT forced). Cooldown (300s), $3.00 gap, Same-Candle, and Guard filters REMOVED.
+- Strong Limit Only filter (Score >= 4, H1 ADX >= 18, no dead rollover) in /api/chart_analyzer_pro.
+- Lock (15m) applies ONLY to Limit prices + Auto-Unlock on SL/TP2 hit (no WAIT forced).
+- Cooldown (300s), $3.00 gap, Same-Candle, and Guard filters REMOVED.
 """
 import datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -990,36 +992,84 @@ def _build_chart_analyzer_limit(sym):
     sw_high = max(c["high"] for c in m15_c[-24:])
     sw_low = min(c["low"] for c in m15_c[-24:])
 
-    if h1_ema9 >= h1_ema21 and h1_adx >= 16:
+    # Strong HTF trend required
+    if h1_ema9 > h1_ema21 and h1_adx >= 18:
         side = "BUY"
         h1_lbl = "H1 Bullish"
-    elif h1_ema9 < h1_ema21 and h1_adx >= 16:
+    elif h1_ema9 < h1_ema21 and h1_adx >= 18:
         side = "SELL"
         h1_lbl = "H1 Bearish"
-    elif m15_ema9 >= m15_ema21:
-        side = "BUY"
-        h1_lbl = "M15 Bullish"
     else:
-        side = "SELL"
-        h1_lbl = "M15 Bearish"
+        return {
+            "ok": True,
+            "symbol": disp_sym,
+            "decimals": dec,
+            "side": "WAIT",
+            "order_type": "WAIT • WEAK LIMIT",
+            "price": None,
+            "sl": None,
+            "tp1": None,
+            "tp2": None,
+            "tp3": None,
+            "rr1": "—",
+            "rr2": "—",
+            "rr3": "—",
+            "valid_until_ts": time.time() + 300,
+            "note": f"Strong Limit Only: H1 ADX {h1_adx:.0f} < 18 (Market consolidating / weak trend). Waiting for A+ Limit setup.",
+            "macro_warning": "No strong directional bias yet.",
+            "source": src_m15,
+        }
 
     score = 2
+    reasons = [h1_lbl]
     if h1_adx >= 20:
         score += 1
-    if (side == "BUY" and m15_ema9 >= m15_ema21) or (side == "SELL" and m15_ema9 < m15_ema21):
+        reasons.append(f"ADX {h1_adx:.0f}")
+    if (side == "BUY" and m15_ema9 > m15_ema21) or (side == "SELL" and m15_ema9 < m15_ema21):
         score += 1
+        reasons.append("M15 EMA Aligned")
 
     kz = _analyze_killzone_and_asia(m15_c, spot)
     fvg_px, fvg_lbl = _find_fvg_and_ob(m15_c, side, spot, atr)
     dxy_bias, dxy_px = _get_dxy_bias()
     dxy_note, dxy_ok = _dxy_alignment_note(disp_sym, side, dxy_bias, dxy_px)
     sc_warns = _check_spread_and_chop(disp_sym, h1_adx, atr, kz["is_dead"])
+
     if dxy_ok and dxy_note:
         score += 1
+        reasons.append("DXY Aligned")
     if fvg_px:
         score += 1
+        reasons.append(fvg_lbl or "FVG/OB")
     if kz["is_killzone"]:
         score += 1
+        reasons.append(kz["session"])
+    if kz["asia_sweep"]:
+        score += 1
+        reasons.append("Asia Sweep")
+
+    # Strong Limit Only Gate: require Score >= 4, not dead rollover, and a real confluence zone
+    if kz["is_dead"] or score < 4:
+        why_skip = "Dead Rollover (04:00-06:00 ICT)" if kz["is_dead"] else f"Score {score}/4 too weak (need FVG/OB, Killzone, or DXY alignment)"
+        return {
+            "ok": True,
+            "symbol": disp_sym,
+            "decimals": dec,
+            "side": "WAIT",
+            "order_type": "WAIT • WEAK LIMIT",
+            "price": None,
+            "sl": None,
+            "tp1": None,
+            "tp2": None,
+            "tp3": None,
+            "rr1": "—",
+            "rr2": "—",
+            "rr3": "—",
+            "valid_until_ts": time.time() + 300,
+            "note": f"Strong Limit Only: Waiting for A+ Limit ({why_skip}).",
+            "macro_warning": " | ".join(sc_warns) if sc_warns else "Protecting capital from weak limit entries.",
+            "source": src_m15,
+        }
 
     if side == "BUY":
         base_lim = min(spot - atr * 0.35, max(sw_low, m15_ema21 - atr * 0.25))
@@ -1053,13 +1103,10 @@ def _build_chart_analyzer_limit(sym):
         swing_txt = "M15 Supply / Swing High"
 
     fmt = lambda v: f"${v:,.{dec}f}"
-    sniper_tag = f" • {fvg_lbl}" if fvg_lbl else ""
-    sess_tag = f" • {kz['session']}"
-    sweep_tag = f" • {kz['asia_sweep']}" if kz["asia_sweep"] else ""
     move_verb = "falls" if side == "BUY" else "rises"
     note = (
-        f"No entry yet — {side.lower()} limit between {fmt(zone_lo)} and {fmt(zone_hi)}, "
-        f"when price {move_verb} to it. ({h1_lbl} • {swing_txt}{sniper_tag}{sess_tag}{sweep_tag} • Score {score})."
+        f"🔥 A+ STRONG {side} LIMIT ({score}/8): {side.lower()} limit between {fmt(zone_lo)} and {fmt(zone_hi)} "
+        f"when price {move_verb} to it. ({' • '.join(reasons)} • {swing_txt})."
     )
     cancel_rule = f"Wrong if price reaches stop {fmt(sl)} • cancelled if price reaches TP2 {fmt(tp2)} before entry fills."
     extra_warns = [w for w in ([cancel_rule] + sc_warns + ([dxy_note] if dxy_note and not dxy_ok else [])) if w]
@@ -1069,7 +1116,7 @@ def _build_chart_analyzer_limit(sym):
         "symbol": disp_sym,
         "decimals": dec,
         "side": side,
-        "order_type": "LIMIT",
+        "order_type": "A+ STRONG LIMIT",
         "price": limit_px,
         "sl": sl,
         "tp1": tp1,
@@ -1085,9 +1132,25 @@ def _build_chart_analyzer_limit(sym):
     }
 
 
-# === 15-Minute Limit Price Lock ONLY (never forces WAIT) ===
+# === 15-Minute Limit Price Lock ONLY + Auto-Unlock on SL/TP2 ===
 _LIMIT_PRICE_LOCK = {}  # key: (symbol, tf, side) -> {"ts": float, "data": dict}
 _LIMIT_LOCK_SECONDS = 900.0  # 15 minutes
+
+
+def _is_limit_hit_sl_or_tp(cached_data, cur_price):
+    if cur_price is None or not isinstance(cached_data, dict):
+        return False
+    side = str(cached_data.get("side") or "").upper()
+    sl = cached_data.get("sl")
+    tp2 = cached_data.get("tp2")
+    if sl is None or tp2 is None:
+        return False
+    px = float(cur_price)
+    if "BUY" in side:
+        return px <= float(sl) or px >= float(tp2)
+    if "SELL" in side:
+        return px >= float(sl) or px <= float(tp2)
+    return False
 
 
 def _lock_limit_only(res, symbol, tf_label):
@@ -1101,7 +1164,17 @@ def _lock_limit_only(res, symbol, tf_label):
     now_t = time.time()
     cached = _LIMIT_PRICE_LOCK.get(key)
     if cached and (now_t - cached["ts"]) < _LIMIT_LOCK_SECONDS:
-        return dict(cached["data"])
+        # Check live price for Auto-Unlock (SL or TP2 hit)
+        cur_px = None
+        try:
+            tk = mt5.symbol_info_tick(symbol)
+            if tk and tk.bid and tk.ask:
+                cur_px = (float(tk.bid) + float(tk.ask)) / 2.0
+        except Exception:
+            pass
+        if not _is_limit_hit_sl_or_tp(cached["data"], cur_px):
+            return dict(cached["data"])
+        # Auto-unlock triggered: fall through to store the new setup
 
     _LIMIT_PRICE_LOCK[key] = {"ts": now_t, "data": dict(res)}
     return res
@@ -1154,7 +1227,14 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         now_t = time.time()
         cached = _ca_pro_cache.get(sym)
         if cached and (now_t - cached.get("_ts", 0)) < 900.0:  # 15 minutes Limit lock
-            return jsonify(cached["data"])
+            # Check live spot for Auto-Unlock (SL or TP2 hit)
+            cur_px = None
+            try:
+                _, cur_px, _ = _get_chart_candles(sym, sym, "M1")
+            except Exception:
+                pass
+            if not _is_limit_hit_sl_or_tp(cached["data"], cur_px):
+                return jsonify(cached["data"])
         res = _build_chart_analyzer_limit(sym)
         if res.get("ok"):
             _ca_pro_cache[sym] = {"_ts": now_t, "data": res}
