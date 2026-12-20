@@ -10693,7 +10693,7 @@
           side: side,
           html: el.innerHTML,
           expires: now + LOCK_TTL_MS
-        };
+        }; if (typeof saveLocks === 'function') saveLocks();
         continue;
       }
 
