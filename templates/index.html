@@ -3753,6 +3753,27 @@
       color: #0f172a;
     }
   </style>
+
+<style id="akamaiStackedCardLayoutV1">
+  /* === AKAMAI_STACKED_CARD_LAYOUT_V1 === */
+  .entry-trigger-grid,
+  .signal-levels-grid,
+  .levels-grid,
+  [data-levels-grid="1"] {
+    display: grid !important;
+    grid-template-columns: 1fr !important;
+    gap: 10px !important;
+  }
+  .signal-card .level-box,
+  .signal-card .entry-box,
+  .signal-card .sl-box,
+  .signal-card .tp-box {
+    width: 100% !important;
+    border-radius: 12px !important;
+    padding: 14px 16px !important;
+  }
+</style>
+
 </head>
 <body>
   <!-- AKAMAI Opening Splash & Feature Transition Curtain -->
@@ -10615,5 +10636,34 @@
   setInterval(() => checkAndExpirePin(), 30000);
 })();
 </script>
+
+<script id="akamaiStackedCardLayoutScriptV1">
+(function () {
+  /* === AKAMAI_STACKED_CARD_LAYOUT_V1 === */
+  function applyStackedLevels() {
+    try {
+      document.querySelectorAll("div").forEach(function (el) {
+        if (el.dataset && el.dataset.akamaiStacked === "1") return;
+        if (el.children && el.children.length === 3) {
+          var txt = (el.innerText || "").toUpperCase();
+          if (txt.indexOf("ENTRY") !== -1 && txt.indexOf("STOP LOSS") !== -1 && txt.indexOf("TP1") !== -1) {
+            el.style.setProperty("display", "grid", "important");
+            el.style.setProperty("grid-template-columns", "1fr", "important");
+            el.style.setProperty("gap", "10px", "important");
+            el.dataset.akamaiStacked = "1";
+          }
+        }
+      });
+    } catch (e) {}
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", applyStackedLevels, { once: true });
+  } else {
+    applyStackedLevels();
+  }
+  setTimeout(applyStackedLevels, 1200);
+})();
+</script>
+
 </body>
 </html>
