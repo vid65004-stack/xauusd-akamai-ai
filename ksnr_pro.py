@@ -970,6 +970,121 @@ def _normalize_disp_sym(sym):
     return (sym or 'XAUUSD').strip().upper()
 
 
+
+# === 4 NEW PRO STRATEGIES: MSS+Sweep, Premium/Discount (OTE), Volume/Wick, Red-Folder News ===
+_news_cache = {"ts": 0.0, "events": []}
+
+
+def _check_mss_and_sweep(m15_c, side):
+    """Detect Market Structure Shift (MSS/CHOCH) + Liquidity Sweep on M15."""
+    if not m15_c or len(m15_c) < 20:
+        return False, ""
+    bars = m15_c[-20:]
+    prev_bars = bars[:-5]
+    rec_bars = bars[-5:]
+    prev_hi = max(c["high"] for c in prev_bars)
+    prev_lo = min(c["low"] for c in prev_bars)
+    last_close = rec_bars[-1]["close"]
+
+    if side == "BUY":
+        swept_low = any(c["low"] < prev_lo for c in rec_bars)
+        minor_hi = max(c["high"] for c in bars[-8:-3])
+        if swept_low and last_close > minor_hi:
+            return True, "MSS + Liquidity Sweep (Bullish)"
+        if swept_low and last_close > prev_lo:
+            return True, "Bullish Liquidity Sweep Reclaim"
+    else:
+        swept_high = any(c["high"] > prev_hi for c in rec_bars)
+        minor_lo = min(c["low"] for c in bars[-8:-3])
+        if swept_high and last_close < minor_lo:
+            return True, "MSS + Liquidity Sweep (Bearish)"
+        if swept_high and last_close < prev_hi:
+            return True, "Bearish Liquidity Sweep Reclaim"
+    return False, ""
+
+
+def _check_premium_discount(sw_low, sw_high, price, side):
+    """Fibonacci Premium/Discount + OTE (0.618-0.786) zone check."""
+    rng = sw_high - sw_low
+    if rng <= 1e-6:
+        return False, "", False
+    pos = (price - sw_low) / rng  # 0 = low, 1 = high
+    if side == "BUY":
+        in_discount = pos <= 0.50
+        in_ote = 0.214 <= pos <= 0.382  # retraced 61.8% - 78.6% from high
+        if in_ote:
+            return True, "Discount OTE (0.618-0.786)", True
+        if in_discount:
+            return True, f"Discount Zone ({pos*100:.0f}%)", False
+        return False, f"Caution: Premium Price ({pos*100:.0f}%)", False
+    else:
+        in_premium = pos >= 0.50
+        in_ote = 0.618 <= pos <= 0.786
+        if in_ote:
+            return True, "Premium OTE (0.618-0.786)", True
+        if in_premium:
+            return True, f"Premium Zone ({pos*100:.0f}%)", False
+        return False, f"Caution: Discount Price ({pos*100:.0f}%)", False
+
+
+def _check_volume_and_wick(m15_c, side):
+    """Volume Spike (>= 1.2x avg) or strong rejection wick confirmation."""
+    if not m15_c or len(m15_c) < 22:
+        return False, ""
+    vols = [float(c.get("tick_volume") or 0.0) for c in m15_c[-21:-1]]
+    avg_vol = (sum(vols) / float(len(vols))) if vols else 1.0
+    last = m15_c[-1]
+    vol_ratio = float(last.get("tick_volume") or 0.0) / max(avg_vol, 1.0)
+    rng = max(float(last["high"]) - float(last["low"]), 1e-6)
+    body = abs(float(last["close"]) - float(last["open"]))
+    lower_wick = min(float(last["open"]), float(last["close"])) - float(last["low"])
+    upper_wick = float(last["high"]) - max(float(last["open"]), float(last["close"]))
+
+    if vol_ratio >= 1.2:
+        return True, f"Volume Spike {vol_ratio:.1f}x"
+    if side == "BUY" and lower_wick > body * 1.2 and (lower_wick / rng) >= 0.35:
+        return True, "Bullish Rejection Wick"
+    if side == "SELL" and upper_wick > body * 1.2 and (upper_wick / rng) >= 0.35:
+        return True, "Bearish Rejection Wick"
+    return False, ""
+
+
+def _check_red_folder_news(window_minutes=30):
+    """Auto High-Impact USD Red Folder News filter via ForexFactory JSON (cached 15m)."""
+    now_t = time.time()
+    if (now_t - _news_cache["ts"]) > 900.0 or not _news_cache["events"]:
+        try:
+            url = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                rows = json.loads(resp.read().decode("utf-8"))
+            parsed = []
+            for r in rows:
+                if str(r.get("impact") or "").lower() != "high":
+                    continue
+                if str(r.get("country") or "").upper() != "USD":
+                    continue
+                dt_str = str(r.get("date") or "")
+                try:
+                    dt = datetime.datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
+                    parsed.append({"ts": dt.timestamp(), "title": str(r.get("title") or "High-Impact USD News")})
+                except Exception:
+                    continue
+            _news_cache["ts"] = now_t
+            _news_cache["events"] = parsed
+        except Exception:
+            _news_cache["ts"] = now_t
+
+    win_sec = window_minutes * 60.0
+    for ev in _news_cache["events"]:
+        diff = ev["ts"] - now_t
+        if -win_sec <= diff <= win_sec:
+            mins = int(round(diff / 60.0))
+            when = f"in {mins}m" if mins > 0 else (f"{abs(mins)}m ago" if mins < 0 else "NOW")
+            return True, f"🚨 Red-Folder News: {ev['title']} ({when})"
+    return False, ""
+
+
 def _build_chart_analyzer_limit(sym):
     disp_sym = _normalize_disp_sym(sym)
     dec = _symbol_decimals(disp_sym)
@@ -1048,9 +1163,32 @@ def _build_chart_analyzer_limit(sym):
         score += 1
         reasons.append("Asia Sweep")
 
-    # Strong Limit Only Gate: require Score >= 4, not dead rollover, and a real confluence zone
-    if kz["is_dead"] or score < 4:
-        why_skip = "Dead Rollover (04:00-06:00 ICT)" if kz["is_dead"] else f"Score {score}/4 too weak (need FVG/OB, Killzone, or DXY alignment)"
+    # --- Apply 4 New Pro Strategies ---
+    mss_ok, mss_lbl = _check_mss_and_sweep(m15_c, side)
+    if mss_ok:
+        score += 1
+        reasons.append(mss_lbl)
+
+    pd_ok, pd_lbl, pd_ote = _check_premium_discount(sw_low, sw_high, spot, side)
+    if pd_ok:
+        score += 1
+        reasons.append(pd_lbl)
+
+    vol_ok, vol_lbl = _check_volume_and_wick(m15_c, side)
+    if vol_ok:
+        score += 1
+        reasons.append(vol_lbl)
+
+    news_blocked, news_warn = _check_red_folder_news(window_minutes=30)
+    if news_blocked:
+        sc_warns.append(news_warn)
+
+    # Strong Limit Only Gate: require Score >= 4, not dead rollover, no Red-Folder USD News
+    if kz["is_dead"] or news_blocked or score < 4:
+        why_skip = (
+            news_warn if news_blocked
+            else ("Dead Rollover (04:00-06:00 ICT)" if kz["is_dead"] else f"Score {score}/4 too weak (need FVG/OB, Killzone, MSS, OTE, Vol, or DXY alignment)")
+        )
         return {
             "ok": True,
             "symbol": disp_sym,
@@ -1105,7 +1243,7 @@ def _build_chart_analyzer_limit(sym):
     fmt = lambda v: f"${v:,.{dec}f}"
     move_verb = "falls" if side == "BUY" else "rises"
     note = (
-        f"🔥 A+ STRONG {side} LIMIT ({score}/8): {side.lower()} limit between {fmt(zone_lo)} and {fmt(zone_hi)} "
+        f"🔥 A+ STRONG {side} LIMIT ({score}/11): {side.lower()} limit between {fmt(zone_lo)} and {fmt(zone_hi)} "
         f"when price {move_verb} to it. ({' • '.join(reasons)} • {swing_txt})."
     )
     cancel_rule = f"Wrong if price reaches stop {fmt(sl)} • cancelled if price reaches TP2 {fmt(tp2)} before entry fills."
