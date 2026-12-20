@@ -6,7 +6,7 @@ Additive K-SNR Auto Signal Blueprint (/api/ksnr_signal) for AKAMAI AI SIGNAL.
   - Only outputs BUY/SELL Market Orders on high-confluence A+ setups (Liquidity Sweep or aligned Trend + HTF + Volume + RSI).
   - Only outputs BUY LIMIT / SELL LIMIT when HTF trend is clear and price is approaching a verified K-SNR zone.
 - Supports 4 selectable entry strategies: instant, tight_sl, mtf, vip_pro.
-- Strong Limit Only filter (Score >= 4, H1 ADX >= 18, no dead rollover) in /api/chart_analyzer_pro.
+- Strong Limit Only filter (Score >= 6, H1 ADX >= 18, no dead rollover) in /api/chart_analyzer_pro.
 - Lock (15m) applies ONLY to Limit prices + Auto-Unlock on SL/TP2 hit (no WAIT forced).
 - Cooldown (300s), $3.00 gap, Same-Candle, and Guard filters REMOVED.
 """
@@ -1183,11 +1183,11 @@ def _build_chart_analyzer_limit(sym):
     if news_blocked:
         sc_warns.append(news_warn)
 
-    # Strong Limit Only Gate: require Score >= 4, not dead rollover, no Red-Folder USD News
-    if kz["is_dead"] or news_blocked or score < 4:
+    # Strong Limit Only Gate: require Score >= 6, not dead rollover, no Red-Folder USD News
+    if kz["is_dead"] or news_blocked or score < 6:
         why_skip = (
             news_warn if news_blocked
-            else ("Dead Rollover (04:00-06:00 ICT)" if kz["is_dead"] else f"Score {score}/4 too weak (need FVG/OB, Killzone, MSS, OTE, Vol, or DXY alignment)")
+            else ("Dead Rollover (04:00-06:00 ICT)" if kz["is_dead"] else f"Score {score}/6 too weak (need FVG/OB, Killzone, MSS, OTE, Vol, or DXY alignment)")
         )
         return {
             "ok": True,
