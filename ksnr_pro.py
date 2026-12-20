@@ -6,7 +6,7 @@ Additive K-SNR Auto Signal Blueprint (/api/ksnr_signal) for AKAMAI AI SIGNAL.
   - Only outputs BUY/SELL Market Orders on high-confluence A+ setups (Liquidity Sweep or aligned Trend + HTF + Volume + RSI).
   - Only outputs BUY LIMIT / SELL LIMIT when HTF trend is clear and price is approaching a verified K-SNR zone.
 - Supports 4 selectable entry strategies: instant, tight_sl, mtf, vip_pro.
-- Lock (15m), Cooldown (300s), $3.00 gap, Same-Candle, and Guard filters REMOVED.
+- Lock (15m) applies ONLY to Limit prices (no WAIT forced). Cooldown (300s), $3.00 gap, Same-Candle, and Guard filters REMOVED.
 """
 import datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -214,7 +214,6 @@ def _analyze_tf(symbol, tf_label, mode="scalping", strategy="instant", strong_on
 
     # Strong Only Gate: NEVER force random entries or weak limit orders in choppy markets!
     if strong_only and (is_dead_chop or score < min_market_score):
-        # Only suggest a PENDING LIMIT if Higher-Timeframe trend is clear AND price is pulling back to a clean K-SNR level
         rr1, rr2 = (2.0, 3.2) if strategy in ("tight_sl", "vip_pro") else (1.6, 2.6)
         dist_sup = bid - recent_low
         dist_res = recent_high - ask
@@ -265,7 +264,6 @@ def _analyze_tf(symbol, tf_label, mode="scalping", strategy="instant", strong_on
                 "scanned_at": now_ict,
             }
 
-        # Otherwise stay safely in WAIT mode!
         wait_notes = []
         if is_dead_chop:
             wait_notes.append("Market Sideway/Chop")
@@ -1087,6 +1085,28 @@ def _build_chart_analyzer_limit(sym):
     }
 
 
+# === 15-Minute Limit Price Lock ONLY (never forces WAIT) ===
+_LIMIT_PRICE_LOCK = {}  # key: (symbol, tf, side) -> {"ts": float, "data": dict}
+_LIMIT_LOCK_SECONDS = 900.0  # 15 minutes
+
+
+def _lock_limit_only(res, symbol, tf_label):
+    if not isinstance(res, dict) or not res.get("ok"):
+        return res
+    side = str(res.get("side") or "").upper()
+    if "LIMIT" not in side:
+        return res  # Never lock BUY/SELL or cause WAIT
+
+    key = (str(res.get("symbol") or symbol).upper(), str(tf_label).upper(), side)
+    now_t = time.time()
+    cached = _LIMIT_PRICE_LOCK.get(key)
+    if cached and (now_t - cached["ts"]) < _LIMIT_LOCK_SECONDS:
+        return dict(cached["data"])
+
+    _LIMIT_PRICE_LOCK[key] = {"ts": now_t, "data": dict(res)}
+    return res
+
+
 def create_ksnr_blueprint(state, lock, broker_symbols=None):
     bp = Blueprint("ksnr_pro", __name__)
 
@@ -1102,6 +1122,7 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
             strategy = "instant"
         sym = _resolve_mt5_symbol(state, lock, broker_symbols)
         res = _compute_ksnr(sym, tf_label=tf, mode=mode, strategy=strategy, strong_only=strong_only)
+        res = _lock_limit_only(res, sym, tf)
         return jsonify(_apply_pro_ksnr_guard(res, sym, tf))
 
     @bp.route("/api/analyze_charts_pro", methods=["GET", "POST"])
@@ -1132,7 +1153,7 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         sym = _normalize_disp_sym(request.args.get("symbol") or "XAUUSD")
         now_t = time.time()
         cached = _ca_pro_cache.get(sym)
-        if cached and (now_t - cached.get("_ts", 0)) < 8.0:
+        if cached and (now_t - cached.get("_ts", 0)) < 900.0:  # 15 minutes Limit lock
             return jsonify(cached["data"])
         res = _build_chart_analyzer_limit(sym)
         if res.get("ok"):
@@ -1188,7 +1209,7 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
     return bp
 
 
-# === Lock / Cooldown / Guard REMOVED (Pass-through) ===
+# === Cooldown / $3.00 Gap / Same-Candle / HTF Guard REMOVED (Pass-through) ===
 def _apply_pro_ksnr_guard(res, symbol, tf_label="M15", cooldown_seconds=0, min_price_distance=0.0):
     """
     Guard, Cooldown (300s), $3.00 gap, Same-Candle, and HTF Bullish SELL block removed.
