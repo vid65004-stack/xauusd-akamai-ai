@@ -10615,5 +10615,109 @@
   setInterval(() => checkAndExpirePin(), 30000);
 })();
 </script>
+
+<script id="lockActiveBuySellV3">
+(function () {
+  /* === LOCK_ACTIVE_BUY_SELL_V3 === */
+  var LOCK_TTL_MS = 15 * 60 * 1000;
+  var lockedByKey = {};
+
+  function cardKey(el) {
+    var t = (el.innerText || "").replace(/\s+/g, " ").trim();
+    var sym = (t.match(/\b(XAUUSD|BTC|EURUSD|GBPUSD|USDJPY)\b/i) || ["PAIR"])[0].toUpperCase();
+    var tf = (t.match(/\b(M1|M5|M15|M30|H1|H4|D1)\b/i) || ["TF"])[0].toUpperCase();
+    return sym + "_" + tf;
+  }
+
+  function hasFullSetup(el) {
+    var t = (el.innerText || "").toUpperCase();
+    return t.indexOf("ENTRY") !== -1 && t.indexOf("STOP LOSS") !== -1 && (t.indexOf("TP1") !== -1 || t.indexOf("TP") !== -1);
+  }
+
+  function detectSide(el) {
+    var t = (el.innerText || "").toUpperCase();
+    if (/\bBUY\b/.test(t) && !/\bWAIT\b/.test(t)) return "BUY";
+    if (/\bSELL\b/.test(t) && !/\bWAIT\b/.test(t)) return "SELL";
+    return "WAIT";
+  }
+
+  function findCards() {
+    var out = [];
+    var nodes = document.querySelectorAll("div, section, article");
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (el.dataset && el.dataset.v3Skip === "1") continue;
+      var t = el.innerText || "";
+      if (t.length < 120 || t.length > 3500) continue;
+      if (t.indexOf("STOP LOSS") !== -1 && (t.indexOf("ENTRY TRIGGER") !== -1 || t.indexOf("TP1") !== -1)) {
+        var hasNestedCard = el.querySelector && el.querySelector("div");
+        if (t.indexOf("Both engines aligned") !== -1 || t.indexOf("SAME CANDLE GUARD") !== -1 || !hasNestedCard) {
+          out.push(el);
+        }
+      }
+    }
+    return out;
+  }
+
+  function applyWaitBadgeFix(el, side) {
+    var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null, false);
+    var n;
+    while ((n = walker.nextNode())) {
+      if (n.nodeValue && n.nodeValue.trim() === "WAIT") {
+        n.nodeValue = n.nodeValue.replace("WAIT", side);
+        break;
+      }
+    }
+    el.querySelectorAll("span, div, button").forEach(function (node) {
+      if (node.children.length === 0 && (node.textContent || "").trim() === "WAIT") {
+        node.textContent = side;
+        node.style.background = side === "BUY" ? "#16a34a" : "#dc2626";
+        node.style.color = "#ffffff";
+      }
+    });
+    if (el.innerHTML.indexOf("WAIT · SAME CANDLE GUARD") !== -1) {
+      el.innerHTML = el.innerHTML.replace(/WAIT · SAME CANDLE GUARD/g, "LOCKED " + side + " SETUP");
+    }
+  }
+
+  function tick() {
+    var now = Date.now();
+    var cards = findCards();
+    for (var i = 0; i < cards.length; i++) {
+      var el = cards[i];
+      var key = cardKey(el);
+      var side = detectSide(el);
+
+      if ((side === "BUY" || side === "SELL") && hasFullSetup(el)) {
+        lockedByKey[key] = {
+          side: side,
+          html: el.innerHTML,
+          expires: now + LOCK_TTL_MS
+        };
+        continue;
+      }
+
+      var rec = lockedByKey[key];
+      if (rec && now < rec.expires && side === "WAIT" && hasFullSetup(el)) {
+        if (el.dataset.v3Locking === "1") continue;
+        el.dataset.v3Locking = "1";
+        try {
+          applyWaitBadgeFix(el, rec.side);
+          if (!el.querySelector("[data-v3-lock-note='1']")) {
+            var note = document.createElement("div");
+            note.setAttribute("data-v3-lock-note", "1");
+            note.style.cssText = "margin-top:8px;padding:6px 10px;border-radius:8px;background:rgba(34,197,94,0.12);border:1px solid rgba(34,197,94,0.35);color:#bbf7d0;font-size:0.78rem;";
+            note.textContent = "Locked " + rec.side + " setup kept (ignored WAIT downgrade)";
+            el.appendChild(note);
+          }
+        } catch (e) {}
+        setTimeout(function (target) { return function () { target.dataset.v3Locking = "0"; }; }(el), 250);
+      }
+    }
+  }
+
+  setInterval(tick, 700);
+})();
+</script>
 </body>
 </html>
