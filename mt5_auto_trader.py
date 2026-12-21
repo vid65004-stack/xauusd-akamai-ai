@@ -1,12 +1,9 @@
 """
-AKAMAI AI SIGNAL — Hybrid Limit + Signal Auto-Trader (XAUUSD Only)
-==================================================================
+AKAMAI AI SIGNAL — Strict Limit-Only Auto-Trader (XAUUSD Only)
+==============================================================
 Runs on Windows PC / Windows VPS alongside MetaTrader 5 Desktop.
-Allows configuring Immediate Signal vs Limit Zone rules:
-  - "LIMIT"  : Always waits for live Bid/Ask to touch Entry Zone [entry_low .. entry_high]
-  - "SIGNAL" : Enters immediately on valid AI signal without waiting for limit zone
-  - "HYBRID" : Enters immediately if order_type is MARKET/INSTANT/NOW & conf >= min_confidence;
-               otherwise watches Entry Zone for Limit pullback
+Syncs with /api/analyze_charts_pro and ONLY enters when live MT5 Bid/Ask
+strictly touches inside the exact Limit Entry Zone [entry_low .. entry_high].
 """
 import json
 import os
@@ -35,21 +32,19 @@ DRY_RUN = False                 # Live mode enabled; set True to test without re
 MAX_OPEN_TRADES = 1             # Max 1 simultaneous open trade on XAUUSD
 ALLOWED_SYMBOLS = ["XAUUSD"]
 
-# Per-Symbol Entry Mode Configuration:
-# - mode: "LIMIT" | "SIGNAL" | "HYBRID"
-# - min_confidence: minimum AI confidence (%) required for immediate signal entry
+# Strict LIMIT-only mode for XAUUSD
 SYMBOL_ENTRY_CONFIG = {
     "XAUUSD": {
-        "mode": "HYBRID",
+        "mode": "LIMIT",
         "min_confidence": 65.0,
     },
 }
 DEFAULT_ENTRY_CONFIG = {
-    "mode": "HYBRID",
+    "mode": "LIMIT",
     "min_confidence": 65.0,
 }
 
-# Separate Lot Size, Max Spread & Zone Dedupe Distance per Symbol
+# Lot Size, Max Spread & Zone Dedupe Distance
 SYMBOL_LOT_SIZE = {
     "XAUUSD": 0.05,
 }
@@ -82,9 +77,9 @@ SYMBOL_ALIASES = {
 
 def get_entry_config(base_sym):
     cfg = SYMBOL_ENTRY_CONFIG.get(base_sym.upper(), DEFAULT_ENTRY_CONFIG)
-    mode = str(cfg.get("mode", "HYBRID")).upper()
+    mode = str(cfg.get("mode", "LIMIT")).upper()
     if mode not in ("LIMIT", "SIGNAL", "HYBRID"):
-        mode = "HYBRID"
+        mode = "LIMIT"
     min_conf = float(cfg.get("min_confidence", 65.0))
     return mode, min_conf
 
@@ -157,7 +152,7 @@ def has_active_exposure(positions, orders):
 
 
 def can_pass_entry_guards(now, sym, broker_sym, side, mid_px, last_order_ts, last_order_side, recent_zones):
-    """Shared guard checks for both immediate signal entries and limit-triggered entries."""
+    """Shared guard checks for limit-triggered entries."""
     if (now - last_order_ts) < ORDER_COOLDOWN_SEC:
         rem_m = max(1, int((ORDER_COOLDOWN_SEC - (now - last_order_ts) + 59) // 60))
         print(f"[GUARD] Order Cooldown active ({rem_m}m left) — skipping {side} {broker_sym}")
@@ -236,7 +231,7 @@ def fetch_chart_analysis(sym):
     req = urllib.request.Request(
         url,
         data=payload,
-        headers={"Content-Type": "application/json", "User-Agent": "AKAMAI-MT5-ChartAuto/2.2"},
+        headers={"Content-Type": "application/json", "User-Agent": "AKAMAI-MT5-ChartAuto/2.3"},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=25) as resp:
@@ -247,7 +242,7 @@ def fetch_chart_analysis(sym):
 
 
 def is_immediate_signal(base_sym, order_type, conf):
-    """Per-symbol decision for immediate signal entry vs. waiting for limit zone."""
+    """Strict LIMIT-only check: returns False whenever mode is LIMIT."""
     mode, min_conf = get_entry_config(base_sym)
     if mode == "LIMIT":
         return False
@@ -261,21 +256,15 @@ def is_immediate_signal(base_sym, order_type, conf):
 
 def price_reached_limit(side, bid, ask, low, high, order_type):
     """
-    Check if real MT5 live price has reached the Chart Analysis Limit / Entry zone.
-    - For BUY: Ask is inside [low, high] (with slight tolerance below low for LIMIT).
-    - For SELL: Bid is inside [low, high] (with slight tolerance above high for LIMIT).
+    Strictly check if real MT5 live price is INSIDE the exact Limit Zone [entry_low .. entry_high].
+    - BUY LIMIT : Ask is inside [lo, hi]
+    - SELL LIMIT: Bid is inside [lo, hi]
     """
     lo = min(float(low), float(high))
     hi = max(float(low), float(high))
-    zone_pad = max(0.30, (hi - lo) * 0.35)
-    ot = str(order_type or "").upper()
     if side == "BUY":
-        if "LIMIT" in ot:
-            return (lo - zone_pad) <= ask <= hi
         return lo <= ask <= hi
     if side == "SELL":
-        if "LIMIT" in ot:
-            return lo <= bid <= (hi + zone_pad)
         return lo <= bid <= hi
     return False
 
@@ -350,7 +339,7 @@ def main():
     lot_summary = ", ".join(f"{s}={get_lot_size(s)}" for s in ALLOWED_SYMBOLS)
     spread_summary = ", ".join(f"{s}<={get_max_spread_points(s)}pts" for s in ALLOWED_SYMBOLS)
     print(
-        f"[XAU-AUTO] Running | TF={PRIMARY_TF}/{HTF_BIAS} | Symbols={ALLOWED_SYMBOLS} | "
+        f"[XAU-LIMIT-AUTO] Running | TF={PRIMARY_TF}/{HTF_BIAS} | Symbols={ALLOWED_SYMBOLS} | "
         f"DRY_RUN={DRY_RUN} | Modes=({mode_summary}) | Lots=({lot_summary}) | Spreads=({spread_summary})"
     )
 
@@ -434,11 +423,6 @@ def main():
                                         break
                                 continue
 
-                            if sym_mode == "SIGNAL":
-                                pending_limits.pop(sym, None)
-                                print(f"[SKIP SIGNAL] {sym} {side}: conf={conf}% < {sym_min_conf}% required for SIGNAL mode")
-                                continue
-
                             pending_limits[sym] = {
                                 "side": side,
                                 "low": float(e_lo),
@@ -476,7 +460,7 @@ def main():
                         if not can_pass_entry_guards(now, sym, broker_sym, plan["side"], mid_px, last_order_ts, last_order_side, recent_zones):
                             pending_limits.pop(sym, None)
                             continue
-                        print(f"[HIT LIMIT] {broker_sym} Bid={tick.bid} Ask={tick.ask} reached {plan['low']}–{plan['high']}")
+                        print(f"[HIT LIMIT] {broker_sym} Bid={tick.bid} Ask={tick.ask} strictly inside {plan['low']}–{plan['high']}")
                         if place_mt5_order(sym, broker_sym, plan["side"], plan["sl"], plan["tp1"], entry_mode="LIMIT"):
                             last_order_ts = now
                             last_order_side = plan["side"]
@@ -486,7 +470,7 @@ def main():
                             pending_limits.clear()
                             break
         except KeyboardInterrupt:
-            print("\n[XAU-AUTO] Stopped by user.")
+            print("\n[XAU-LIMIT-AUTO] Stopped by user.")
             break
         except Exception as exc:
             print(f"[WARN] Loop error: {exc}")
