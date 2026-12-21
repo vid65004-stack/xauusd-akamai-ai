@@ -1,8 +1,8 @@
 """
-AKAMAI AI SIGNAL — Per-Symbol Hybrid Limit + Signal Auto-Trader (XAUUSD & BTCUSD)
-================================================================================
+AKAMAI AI SIGNAL — Hybrid Limit + Signal Auto-Trader (XAUUSD Only)
+==================================================================
 Runs on Windows PC / Windows VPS alongside MetaTrader 5 Desktop.
-Allows configuring Immediate Signal vs Limit Zone rules separately per symbol:
+Allows configuring Immediate Signal vs Limit Zone rules:
   - "LIMIT"  : Always waits for live Bid/Ask to touch Entry Zone [entry_low .. entry_high]
   - "SIGNAL" : Enters immediately on valid AI signal without waiting for limit zone
   - "HYBRID" : Enters immediately if order_type is MARKET/INSTANT/NOW & conf >= min_confidence;
@@ -32,8 +32,8 @@ MT5_PATH = os.getenv("MT5_PATH", "")
 
 # Safety & Risk Settings
 DRY_RUN = False                 # Live mode enabled; set True to test without real orders
-MAX_OPEN_TRADES = 1             # Max 1 simultaneous open trade across allowed symbols
-ALLOWED_SYMBOLS = ["XAUUSD", "BTCUSD"]
+MAX_OPEN_TRADES = 1             # Max 1 simultaneous open trade on XAUUSD
+ALLOWED_SYMBOLS = ["XAUUSD"]
 
 # Per-Symbol Entry Mode Configuration:
 # - mode: "LIMIT" | "SIGNAL" | "HYBRID"
@@ -42,10 +42,6 @@ SYMBOL_ENTRY_CONFIG = {
     "XAUUSD": {
         "mode": "HYBRID",
         "min_confidence": 65.0,
-    },
-    "BTCUSD": {
-        "mode": "LIMIT",
-        "min_confidence": 70.0,
     },
 }
 DEFAULT_ENTRY_CONFIG = {
@@ -56,19 +52,16 @@ DEFAULT_ENTRY_CONFIG = {
 # Separate Lot Size, Max Spread & Zone Dedupe Distance per Symbol
 SYMBOL_LOT_SIZE = {
     "XAUUSD": 0.05,
-    "BTCUSD": 0.02,
 }
 DEFAULT_LOT_SIZE = 0.01
 
 SYMBOL_MAX_SPREAD_POINTS = {
     "XAUUSD": 65,
-    "BTCUSD": 500,
 }
 DEFAULT_MAX_SPREAD_POINTS = 100
 
 SYMBOL_ZONE_DEDUPE_DIST = {
     "XAUUSD": 4.0,
-    "BTCUSD": 150.0,
 }
 DEFAULT_ZONE_DEDUPE_DIST = 4.0
 
@@ -84,7 +77,6 @@ STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "auto_trad
 
 SYMBOL_ALIASES = {
     "XAUUSD": ["XAUUSD", "XAUUSDc", "XAUUSDm", "XAUUSD.c", "XAUUSD.a", "XAUUSD.pro", "XAUUSD.i", "GOLD", "GOLDc", "GOLDm"],
-    "BTCUSD": ["BTCUSD", "BTCUSDm", "BTCUSDc", "BTCUSD.c", "BTCUSD.m", "BTCUSD.pro", "#BTCUSD", "BITCOIN"],
 }
 
 
@@ -151,15 +143,15 @@ def recent_sl_cooldown_left(now):
 
 
 def has_active_exposure(positions, orders):
-    """One-Direction & Single-Exposure Guard: check any open position or pending order on XAU or BTC."""
+    """One-Direction & Single-Exposure Guard: check any open position or pending order on XAU only."""
     for p in positions:
         sym = str(getattr(p, "symbol", "")).upper()
-        if any(tag in sym for tag in ("XAU", "GOLD", "BTC")):
+        if any(tag in sym for tag in ("XAU", "GOLD")):
             side = "BUY" if getattr(p, "type", 0) == 0 else "SELL"
             return True, f"Open Position ({side} {sym})"
     for o in orders:
         sym = str(getattr(o, "symbol", "")).upper()
-        if any(tag in sym for tag in ("XAU", "GOLD", "BTC")):
+        if any(tag in sym for tag in ("XAU", "GOLD")):
             return True, f"Pending Order ({sym})"
     return False, ""
 
@@ -223,9 +215,6 @@ def resolve_broker_symbol(base_sym):
     for s in all_syms:
         nm = s.name.upper()
         if base == "XAUUSD" and ("XAUUSD" in nm or "GOLD" in nm):
-            mt5.symbol_select(s.name, True)
-            return s.name
-        if base == "BTCUSD" and ("BTCUSD" in nm or "BTC" in nm):
             mt5.symbol_select(s.name, True)
             return s.name
     return None
@@ -361,7 +350,7 @@ def main():
     lot_summary = ", ".join(f"{s}={get_lot_size(s)}" for s in ALLOWED_SYMBOLS)
     spread_summary = ", ".join(f"{s}<={get_max_spread_points(s)}pts" for s in ALLOWED_SYMBOLS)
     print(
-        f"[PER-SYM-AUTO] Running | TF={PRIMARY_TF}/{HTF_BIAS} | Symbols={ALLOWED_SYMBOLS} | "
+        f"[XAU-AUTO] Running | TF={PRIMARY_TF}/{HTF_BIAS} | Symbols={ALLOWED_SYMBOLS} | "
         f"DRY_RUN={DRY_RUN} | Modes=({mode_summary}) | Lots=({lot_summary}) | Spreads=({spread_summary})"
     )
 
@@ -497,7 +486,7 @@ def main():
                             pending_limits.clear()
                             break
         except KeyboardInterrupt:
-            print("\n[PER-SYM-AUTO] Stopped by user.")
+            print("\n[XAU-AUTO] Stopped by user.")
             break
         except Exception as exc:
             print(f"[WARN] Loop error: {exc}")
