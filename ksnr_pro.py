@@ -7,7 +7,7 @@ Additive K-SNR Auto Signal Blueprint (/api/ksnr_signal) for AKAMAI AI SIGNAL.
   - Only outputs BUY LIMIT / SELL LIMIT when HTF trend is clear and price is approaching a verified K-SNR zone.
 - Supports 4 selectable entry strategies: instant, tight_sl, mtf, vip_pro.
 - Strong Limit Only filter (Score >= 6, H1 ADX >= 18, no dead rollover) in /api/chart_analyzer_pro.
-- Lock (15m) applies ONLY to Limit prices + Auto-Unlock on SL/TP2 hit (no WAIT forced).
+- Lock (15m / 900s) applies to Limit prices + Auto-Unlock on SL/TP hit.
 - Cooldown (300s), $3.00 gap, Same-Candle, and Guard filters REMOVED.
 """
 import datetime
@@ -970,7 +970,6 @@ def _normalize_disp_sym(sym):
     return (sym or 'XAUUSD').strip().upper()
 
 
-
 # === 4 NEW PRO STRATEGIES: MSS+Sweep, Premium/Discount (OTE), Volume/Wick, Red-Folder News ===
 _news_cache = {"ts": 0.0, "events": []}
 
@@ -1336,6 +1335,40 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         res = _lock_limit_only(res, sym, tf)
         return jsonify(_apply_pro_ksnr_guard(res, sym, tf))
 
+    _ac_pro_limit_lock = {}  # key: (symbol, tf) -> {"ts": float, "data": dict}
+
+    def _lock_analyze_charts_limit(res, mt5_sym, disp_sym, tf_label):
+        """Lock /api/analyze_charts_pro Limit Zone (Entry/SL/TP) for 900s (15m), auto-unlock on SL or TP1 hit."""
+        if not isinstance(res, dict) or not res.get("ok"):
+            return res
+        key = (str(disp_sym).upper(), str(tf_label).upper())
+        now_t = time.time()
+        cached = _ac_pro_limit_lock.get(key)
+        spot_now = res.get("spot")
+
+        if cached and (now_t - cached["ts"]) < _LIMIT_LOCK_SECONDS:
+            c_data = cached["data"]
+            c_side = str(c_data.get("side") or "").upper()
+            c_sl = c_data.get("sl")
+            c_tp1 = c_data.get("tp1")
+            invalidated = False
+            if spot_now is not None and c_sl is not None and c_tp1 is not None:
+                px = float(spot_now)
+                if c_side == "BUY" and (px <= float(c_sl) or px >= float(c_tp1)):
+                    invalidated = True
+                elif c_side == "SELL" and (px >= float(c_sl) or px <= float(c_tp1)):
+                    invalidated = True
+            if not invalidated:
+                locked_out = dict(c_data)
+                if spot_now is not None:
+                    locked_out["spot"] = spot_now
+                return locked_out
+            _ac_pro_limit_lock.pop(key, None)
+
+        if str(res.get("side") or "").upper() in ("BUY", "SELL") and res.get("entry_low") is not None and res.get("sl") is not None:
+            _ac_pro_limit_lock[key] = {"ts": now_t, "data": dict(res)}
+        return res
+
     @bp.route("/api/analyze_charts_pro", methods=["GET", "POST"])
     def api_analyze_charts_pro():
         data = request.get_json(silent=True) or {}
@@ -1354,6 +1387,7 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
             mt5_sym, disp_sym, tf_label=tf, has_screenshot=has_ss, chart_label=chart_label,
             image_b64=image_b64, image_mime=image_mime, ai_model=ai_model, use_ai=use_ai
         )
+        res = _lock_analyze_charts_limit(res, mt5_sym, disp_sym, tf)
         return jsonify(_apply_pro_ksnr_guard(res, mt5_sym, tf))
 
     _sig_4ai_cache = {}

@@ -19,7 +19,7 @@ except ImportError:
 # ===================== CONFIGURATION =====================
 CLOUD_URL = os.getenv("AKAMAI_CLOUD_URL", "https://xauusd-akamai-ai.onrender.com").rstrip("/")
 TICK_CHECK_SEC = 2              # Check real MT5 price every 2 seconds
-CHART_REFRESH_SEC = 90          # Refresh Chart Analysis every 90 seconds
+CHART_REFRESH_SEC = 900        # Refresh Chart Analysis every 90 seconds
 
 # Optional: leave blank to use whichever account is already logged into MT5 Desktop
 MT5_LOGIN = int(os.getenv("MT5_LOGIN", "0") or 0)
