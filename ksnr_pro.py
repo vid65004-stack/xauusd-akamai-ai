@@ -1182,7 +1182,7 @@ def _check_breaker_block(m15_c, side, price, atr):
     return False, ""
 
 
-def _build_chart_analyzer_limit(sym, mt5_sym=None):
+def _build_chart_analyzer_limit(sym, mt5_sym=None, hourly=False):
     disp_sym = _normalize_disp_sym(sym)
     mt5_sym = mt5_sym or disp_sym
     dec = _symbol_decimals(disp_sym)
@@ -1212,6 +1212,9 @@ def _build_chart_analyzer_limit(sym, mt5_sym=None):
     elif h1_ema9 < h1_ema21 and h1_adx >= 18:
         side = "SELL"
         h1_lbl = "H1 Bearish"
+    elif hourly:  # weak trend: follow H1 EMA direction, graded WEAK later
+        side = "BUY" if h1_ema9 >= h1_ema21 else "SELL"
+        h1_lbl = f"H1 Weak Trend (ADX {h1_adx:.0f})"
     else:
         return {
             "ok": True,
@@ -1302,8 +1305,11 @@ def _build_chart_analyzer_limit(sym, mt5_sym=None):
     if news_blocked:
         sc_warns.append(news_warn)
 
+    if h1_adx < 18:
+        score = min(score, 5)  # weak trend is never graded A+
+
     # Strong Limit Only Gate: require Score >= 6, not dead rollover, no Red-Folder USD News
-    if kz["is_dead"] or news_blocked or score < 6:
+    if kz["is_dead"] or news_blocked or (score < 6 and not hourly):
         why_skip = (
             news_warn if news_blocked
             else ("Dead Rollover (04:00-06:00 ICT)" if kz["is_dead"] else f"Score {score}/6 too weak (need FVG/OB, Killzone, MSS, OTE, Vol, or DXY alignment)")
@@ -1374,6 +1380,7 @@ def _build_chart_analyzer_limit(sym, mt5_sym=None):
         "decimals": dec,
         "side": side,
         "order_type": "A+ STRONG LIMIT",
+        "score": score,
         "price": limit_px,
         "sl": sl,
         "tp1": tp1,
@@ -1435,6 +1442,56 @@ def _lock_limit_only(res, symbol, tf_label):
     return res
 
 
+_HOURLY_LIMIT = {}  # symbol -> {"hour": str, "data": dict}
+
+
+def _hourly_limit(disp_sym, mt5_sym):
+    """One limit per clock hour; rescans early on SL/TP2 hit or red-folder news."""
+    hour = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H")
+    c = _HOURLY_LIMIT.get(disp_sym)
+    if c and c["hour"] == hour and not _check_red_folder_news()[0]:
+        _, px, _ = _get_chart_candles(mt5_sym, disp_sym, "M1")
+        if not _is_limit_hit_sl_or_tp(c["data"], px):
+            return c["data"]
+    r = _build_chart_analyzer_limit(disp_sym, mt5_sym, hourly=True)
+    if r.get("ok") and r.get("side") in ("BUY", "SELL"):
+        _HOURLY_LIMIT[disp_sym] = {"hour": hour, "data": r}
+    return r
+
+
+def _as_ksnr_limit(r, mode, strategy):
+    """Map the limit analyzer result to the /api/ksnr_signal JSON fields."""
+    if not r.get("ok"):
+        return r
+    is_limit = r["side"] in ("BUY", "SELL")
+    entry, sl = r.get("price"), r.get("sl")
+    now_ict = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7)))
+    return {
+        "ok": True,
+        "symbol": r["symbol"],
+        "timeframe": "M15",
+        "mode": mode,
+        "strategy": strategy,
+        "strategy_label": "Limit Only",
+        "score": r.get("score", 0),
+        "strength": (
+            ("A+ LIMIT ZONE" if r.get("score", 0) >= 6 else "WEAK LIMIT (HIGH RISK)")
+            if is_limit else "NO SETUP"
+        ),
+        "side": f"{r['side']} LIMIT" if is_limit else "WAIT",
+        "order_type": f"PENDING {r['side']} LIMIT" if is_limit else "WAIT",
+        "entry": entry,
+        "sl": sl,
+        "tp1": r.get("tp1"),
+        "tp2": r.get("tp2"),
+        "risk_pts": round(abs(entry - sl), r["decimals"]) if is_limit else 0.0,
+        "rr": "1:1.1 / 1:1.5" if is_limit else "—",
+        "why": r["note"] if not is_limit or r.get("score", 0) >= 6
+        else "WEAK setup (hourly signal, below A+ filter). " + r["note"].replace("🔥 A+ STRONG ", ""),
+        "scanned_at": now_ict.strftime("%H:%M:%S ICT"),
+    }
+
+
 def create_ksnr_blueprint(state, lock, broker_symbols=None):
     bp = Blueprint("ksnr_pro", __name__)
 
@@ -1448,9 +1505,12 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
             mode = "scalping"
         if strategy not in ("instant", "tight_sl", "mtf", "vip_pro"):
             strategy = "instant"
+        with lock:
+            disp = _normalize_disp_sym(state.get("symbol"))
         sym = _resolve_mt5_symbol(state, lock, broker_symbols)
-        res = _compute_ksnr(sym, tf_label=tf, mode=mode, strategy=strategy, strong_only=strong_only)
-        res = _lock_limit_only(res, sym, tf)
+        # LIMIT ONLY: strict A+ limit scan (score >= 6, news + rollover filter)
+        res = _as_ksnr_limit(_hourly_limit(disp, sym), mode, strategy)
+        tf = "M15"
         return jsonify(_apply_pro_ksnr_guard(res, sym, tf))
 
     _ac_pro_limit_lock = {}  # key: (symbol, tf) -> {"ts": float, "data": dict}
