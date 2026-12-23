@@ -34,7 +34,7 @@ SCAN_EVERY = 5          # seconds between checks; a signal is made once per clos
 
 NEWS_FEED_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 NEWS_REFRESH_SEC = 7200  # cache weekly calendar for 2 hours to avoid HTTP 429
-NEWS_RETRY_SEC = 360     # wait 6 minutes after HTTP 429 (FF limit: 2 req / 5 min)
+NEWS_RETRY_SEC = 1800    # wait 30 minutes after HTTP 429 so ForexFactory resets cleanly
 NEWS_WINDOW_SEC = 900    # +/- 15 minutes around High-Impact USD news
 NEWS_LEAN_LEAD_SEC = 600 # publish Lean 10 minutes before release
 
@@ -433,15 +433,22 @@ def refresh_news_if_needed(force=False):
         save_news_cache(high_usd, all_events, now)
     except urllib.error.HTTPError as exc:
         msg = (
-            "Rate-limited (HTTP 429) — auto-retrying in 6 min."
+            "Rate-limited (HTTP 429) — auto-retrying in 30 min."
             if exc.code == 429
             else f"HTTP Error {exc.code}: {exc.reason}"
         )
         with lock:
-            state["news_error"] = msg
+            # If we already have cached events, keep showing them instead of blanking the card
+            if state["news"] or state["all_news"]:
+                state["news_error"] = None
+            else:
+                state["news_error"] = msg
     except Exception as exc:
         with lock:
-            state["news_error"] = str(exc)
+            if state["news"] or state["all_news"]:
+                state["news_error"] = None
+            else:
+                state["news_error"] = str(exc)
 
 
 def process_news_signals(now_ts, bias, m1, tick, info, acc):
