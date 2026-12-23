@@ -78,7 +78,7 @@ def _htf_bias(symbol, tf_label):
 
 def _analyze_tf(symbol, tf_label, mode="scalping", strategy="instant", strong_only=True):
     tf = TF_MAP.get(tf_label.upper(), mt5.TIMEFRAME_M5)
-    rates = mt5.copy_rates_from_pos(symbol, tf, 0, 100)
+    rates = mt5.copy_rates_from_pos(symbol, tf, 1, 100)  # closed bars only
     tick = mt5.symbol_info_tick(symbol)
     if rates is None or len(rates) < 35:
         return None
@@ -331,7 +331,7 @@ def _analyze_tf(symbol, tf_label, mode="scalping", strategy="instant", strong_on
         sl = entry - risk
         tp1 = entry + risk * rr1
         tp2 = entry + risk * rr2
-        why = f"[{strat_label} • {strength} {score}/7] {conf_str} • Support {recent_low:.2f} • RSI {rsi_val:.0f}."
+        why = f"[{strat_label} • {strength} {score}/8] {conf_str} • Support {recent_low:.2f} • RSI {rsi_val:.0f}."
     else:
         entry = bid
         sl_raw = max(last_high, entry + buf) + (atr * 0.12)
@@ -339,7 +339,7 @@ def _analyze_tf(symbol, tf_label, mode="scalping", strategy="instant", strong_on
         sl = entry + risk
         tp1 = entry - risk * rr1
         tp2 = entry - risk * rr2
-        why = f"[{strat_label} • {strength} {score}/7] {conf_str} • Resistance {recent_high:.2f} • RSI {rsi_val:.0f}."
+        why = f"[{strat_label} • {strength} {score}/8] {conf_str} • Resistance {recent_high:.2f} • RSI {rsi_val:.0f}."
 
     return {
         "ok": True,
@@ -574,25 +574,34 @@ def _get_chart_candles(mt5_sym, disp_sym, tf_label):
 
 
 def _calc_adx_simple(candles, period=14):
-    if not candles or len(candles) < period + 2:
+    """Wilder ADX."""
+    if not candles or len(candles) < period * 2 + 1:
         return 10.0
     trs, pdms, mdms = [], [], []
     for i in range(1, len(candles)):
         h, l, pc = candles[i]["high"], candles[i]["low"], candles[i - 1]["close"]
-        ph, pl = candles[i - 1]["high"], candles[i - 1]["low"]
+        up = h - candles[i - 1]["high"]
+        dn = candles[i - 1]["low"] - l
         trs.append(max(h - l, abs(h - pc), abs(l - pc)))
-        up = h - ph
-        dn = pl - l
         pdms.append(up if (up > dn and up > 0) else 0.0)
         mdms.append(dn if (dn > up and dn > 0) else 0.0)
-    atr_s = sum(trs[-period:]) / float(period)
-    if atr_s <= 0:
-        return 10.0
-    pdi = 100.0 * (sum(pdms[-period:]) / float(period)) / atr_s
-    mdi = 100.0 * (sum(mdms[-period:]) / float(period)) / atr_s
-    if pdi + mdi <= 0:
-        return 10.0
-    return round(100.0 * abs(pdi - mdi) / (pdi + mdi), 1)
+
+    def _dx(tr, p, m):
+        if tr <= 0 or p + m <= 0:
+            return 0.0
+        return 100.0 * abs(p - m) / (p + m)
+
+    tr_s, p_s, m_s = sum(trs[:period]), sum(pdms[:period]), sum(mdms[:period])
+    dxs = [_dx(tr_s, p_s, m_s)]
+    for tr, p, m in zip(trs[period:], pdms[period:], mdms[period:]):
+        tr_s += tr - tr_s / period
+        p_s += p - p_s / period
+        m_s += m - m_s / period
+        dxs.append(_dx(tr_s, p_s, m_s))
+    adx = sum(dxs[:period]) / period
+    for d in dxs[period:]:
+        adx = (adx * (period - 1) + d) / period
+    return round(adx, 1)
 
 
 def _calc_atr_simple(candles, period=14):
@@ -800,7 +809,7 @@ def _build_chart_terminal_signal(
     both_aligned = side in ("BUY", "SELL")
     if disp_sym == "XAUUSD":
         sl_dist = max(12.0, round(m15_atr * 1.5, 2))
-        tp1_d, tp2_d, tp3_d = 10.0, 15.0, 20.0
+        tp1_d, tp2_d, tp3_d = (round(sl_dist * m, 2) for m in (1.2, 1.8, 2.5))
     else:
         sl_dist = round(max(m15_atr * 1.5, spot * 0.0015), dec)
         tp1_d = round(sl_dist * 1.2, dec)
@@ -1107,7 +1116,8 @@ def _check_smt_divergence(m15_c, disp_sym, side):
     if disp_sym != "XAUUSD" or not m15_c or len(m15_c) < 16:
         return False, ""
     try:
-        xag_c, _, _ = _get_chart_candles("XAGUSD", "XAGUSD", "M15")
+        xag_sym, _ = _resolve_symbol_for_chart("XAGUSD", None, None)
+        xag_c, _, _ = _get_chart_candles(xag_sym, "XAGUSD", "M15")
         if not xag_c or len(xag_c) < 16:
             return False, ""
         g_prev_lo = min(c["low"] for c in m15_c[-16:-5])
@@ -1130,14 +1140,12 @@ def _check_smt_divergence(m15_c, disp_sym, side):
 
 
 def _check_pdh_pdl(mt5_sym, disp_sym, price, side, tol=2.0):
-    """Previous Day High (PDH) / Previous Day Low (PDL) liquidity check."""
+    """Previous Day High / Low from the last closed D1 bar."""
     try:
-        d1_c, _, _ = _get_chart_candles(mt5_sym, disp_sym, "H1")
-        if not d1_c or len(d1_c) < 30:
+        d1 = mt5.copy_rates_from_pos(mt5_sym, mt5.TIMEFRAME_D1, 1, 1)
+        if d1 is None or len(d1) < 1:
             return False, ""
-        prev_day = d1_c[-30:-6]
-        pdh = max(c["high"] for c in prev_day)
-        pdl = min(c["low"] for c in prev_day)
+        pdh, pdl = float(d1[0]["high"]), float(d1[0]["low"])
         if side == "SELL" and abs(price - pdh) <= tol:
             return True, f"Near PDH Liquidity (${pdh:,.2f})"
         if side == "BUY" and abs(price - pdl) <= tol:
@@ -1174,11 +1182,12 @@ def _check_breaker_block(m15_c, side, price, atr):
     return False, ""
 
 
-def _build_chart_analyzer_limit(sym):
+def _build_chart_analyzer_limit(sym, mt5_sym=None):
     disp_sym = _normalize_disp_sym(sym)
+    mt5_sym = mt5_sym or disp_sym
     dec = _symbol_decimals(disp_sym)
-    m15_c, spot_m15, src_m15 = _get_chart_candles(disp_sym, disp_sym, "M15")
-    h1_c, spot_h1, _ = _get_chart_candles(disp_sym, disp_sym, "H1")
+    m15_c, spot_m15, src_m15 = _get_chart_candles(mt5_sym, disp_sym, "M15")
+    h1_c, spot_h1, _ = _get_chart_candles(mt5_sym, disp_sym, "H1")
     if not m15_c or len(m15_c) < 25:
         return {"ok": False, "error": f"Live M15 data unavailable for {disp_sym}."}
 
@@ -1237,7 +1246,7 @@ def _build_chart_analyzer_limit(sym):
     fvg_px, fvg_lbl = _find_fvg_and_ob(m15_c, side, spot, atr)
     dxy_bias, dxy_px = _get_dxy_bias()
     dxy_note, dxy_ok = _dxy_alignment_note(disp_sym, side, dxy_bias, dxy_px)
-    sc_warns = _check_spread_and_chop(disp_sym, h1_adx, atr, kz["is_dead"])
+    sc_warns = _check_spread_and_chop(mt5_sym, h1_adx, atr, kz["is_dead"])
 
     if dxy_ok and dxy_note:
         score += 1
@@ -1248,7 +1257,7 @@ def _build_chart_analyzer_limit(sym):
     if kz["is_killzone"]:
         score += 1
         reasons.append(kz["session"])
-    if kz["asia_sweep"]:
+    if ("Bullish" if side == "BUY" else "Bearish") in kz["asia_sweep"]:
         score += 1
         reasons.append("Asia Sweep")
 
@@ -1274,7 +1283,7 @@ def _build_chart_analyzer_limit(sym):
         score += 1
         reasons.append(smt_lbl)
 
-    pd_liq_ok, pd_liq_lbl = _check_pdh_pdl(disp_sym, disp_sym, spot, side)
+    pd_liq_ok, pd_liq_lbl = _check_pdh_pdl(mt5_sym, disp_sym, spot, side)
     if pd_liq_ok:
         score += 1
         reasons.append(pd_liq_lbl)
@@ -1510,12 +1519,14 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         if cached and (now_t - cached.get("_ts", 0)) < 900.0:  # 15 minutes Limit lock
             cur_px = None
             try:
-                _, cur_px, _ = _get_chart_candles(sym, sym, "M1")
+                mt5_sym, _ = _resolve_symbol_for_chart(sym, state, lock, broker_symbols)
+                _, cur_px, _ = _get_chart_candles(mt5_sym, sym, "M1")
             except Exception:
                 pass
             if not _is_limit_hit_sl_or_tp(cached["data"], cur_px):
                 return jsonify(cached["data"])
-        res = _build_chart_analyzer_limit(sym)
+        mt5_sym, _ = _resolve_symbol_for_chart(sym, state, lock, broker_symbols)
+        res = _build_chart_analyzer_limit(sym, mt5_sym)
         if res.get("ok"):
             _ca_pro_cache[sym] = {"_ts": now_t, "data": res}
         return jsonify(res)
