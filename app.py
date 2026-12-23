@@ -4,6 +4,7 @@ runs the EA + BPR signal logic once per closed M1 bar, monitors ForexFactory
 news, grades closed signals into Official Track Record, and alerts via Website + Telegram.
 Signal-only: it never sends orders.
 """
+from signal_engine import apply_strict_safety_filters
 import html
 import json
 import os
@@ -257,7 +258,7 @@ def grade_open_trades(sym_key, bid, ask, last_bar_high, last_bar_low, now_ts):
         sl = tr["sl"]
         tp1 = tr["tp1"]
         tp2 = tr.get("tp2")
-        tp3 = tr["tp3"]
+        tp3 = tr.get("tp3")
         outcome = None
         win = False
         tp_level = 0
@@ -638,7 +639,6 @@ def process_news_signals(now_ts, bias, m1, tick, info, acc):
     return next_release, active_news, upcoming[:8]
 
 
-
 def build_fundamental_summary(all_events, now_ts, next_release):
     """Additive Fundamental Analysis: Weekly US Macro Scorecard, Surprise Meter & Pre-News Guard."""
     usd_bull = 0
@@ -822,23 +822,23 @@ def build_chart_analyzer(sym_key, m1, m5, m15, h1, tick, s, digits, now_ts, used
     if side == "BUY":
         z_high, z_low = round(limit_price + 0.20 * m15_a, digits), round(limit_price - 0.30 * m15_a, digits)
         sl = round(limit_price - sl_dist, digits)
-        tp1, tp2, tp3 = round(limit_price + sl_dist * 0.9, digits), round(limit_price + sl_dist * 1.56, digits), round(limit_price + sl_dist * 1.80, digits)
+        tp1, tp2, tp3 = round(limit_price + sl_dist * 1.0, digits), round(limit_price + sl_dist * 1.56, digits), round(limit_price + sl_dist * 1.80, digits)
         note = f"{bias_lbl} → Pre-place BUY LIMIT at ${limit_price:,.2f} (Zone ${z_low:,.2f}–${z_high:,.2f}). {why}."
     else:
         z_low, z_high = round(limit_price - 0.20 * m15_a, digits), round(limit_price + 0.30 * m15_a, digits)
         sl = round(limit_price + sl_dist, digits)
-        tp1, tp2, tp3 = round(limit_price - sl_dist * 0.9, digits), round(limit_price - sl_dist * 1.56, digits), round(limit_price - sl_dist * 1.80, digits)
+        tp1, tp2, tp3 = round(limit_price - sl_dist * 1.0, digits), round(limit_price - sl_dist * 1.56, digits), round(limit_price - sl_dist * 1.80, digits)
         note = f"{bias_lbl} → Pre-place SELL LIMIT at ${limit_price:,.2f} (Zone ${z_low:,.2f}–${z_high:,.2f}). {why}."
     macro_warning = None
     if (side == "SELL" and m5_bias == 1) or (side == "BUY" and m5_bias == -1):
         macro_warning = f"Note: {m5_str} pullback against H1 {side} — wait for M5 entry confirmation."
 
-    return {
+    return apply_strict_safety_filters({
         "side": side, "order_type": order_type, "tf": "H1→M15→M5", "price": cur_price,
         "limit_price": limit_price, "created_ts": now_ts, "valid_until_ts": now_ts + 3600,
         "zone_low": z_low, "zone_high": z_high, "sl": sl, "tp1": tp1, "tp2": tp2, "tp3": tp3,
-        "rr1": "1:0.9", "rr2": "1:1.56", "rr3": "1:1.80", "note": note, "macro_warning": macro_warning,
-    }
+        "rr1": "1:1.0", "rr2": "1:1.56", "rr3": "1:1.80", "note": note, "macro_warning": macro_warning,
+    })
 
 
 def find_broker_symbols():
@@ -994,6 +994,7 @@ def scan_symbol(sym_key, broker_sym, sym_cfg):
         return
 
     res = evaluate(m5, h1, sym_cfg, last_signal_ts=last_sig_ts, news_mode=is_news_mode, m5=m15)
+    res = apply_strict_safety_filters(res)
     res["symbol"] = sym_key
     res["bar_ts"] = m5_bar
     res["bar"] = time.strftime("%H:%M", time.gmtime(m5_bar))
@@ -1131,8 +1132,6 @@ def ask_gemini_with_context(question, ctx_summary):
             last_err = str(exc)
     print(f"Gemini chat error: {last_err}")
     return None, last_err
-
-
 
 
 def ask_openai_compatible(model_name, question, ctx_summary):
@@ -1416,4 +1415,3 @@ if __name__ == "__main__":
     start_daily_journal_pro(state, lock)
     threading.Thread(target=scan_forever, daemon=True).start()
     app.run(host="127.0.0.1", port=5000, debug=False)
-    

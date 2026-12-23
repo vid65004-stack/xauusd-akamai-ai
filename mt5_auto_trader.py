@@ -19,7 +19,9 @@ except ImportError:
 # ===================== CONFIGURATION =====================
 CLOUD_URL = os.getenv("AKAMAI_CLOUD_URL", "https://xauusd-akamai-ai.onrender.com").rstrip("/")
 TICK_CHECK_SEC = 2              # Check real MT5 price every 2 seconds
-CHART_REFRESH_SEC = 900        # Refresh Chart Analysis every 90 seconds
+CHART_REFRESH_SEC = 300       # Auto-refresh Chart Analysis every 15 minutes (900s)
+HEARTBEAT_SEC = 30              # Print live countdown + MT5 price every 30 seconds
+AUTO_REFRESH_ON_CLOSE = True    # Immediately refresh once an open MT5 trade closes
 
 # Optional: leave blank to use whichever account is already logged into MT5 Desktop
 MT5_LOGIN = int(os.getenv("MT5_LOGIN", "0") or 0)
@@ -73,6 +75,16 @@ STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "auto_trad
 SYMBOL_ALIASES = {
     "XAUUSD": ["XAUUSD", "XAUUSDc", "XAUUSDm", "XAUUSD.c", "XAUUSD.a", "XAUUSD.pro", "XAUUSD.i", "GOLD", "GOLDc", "GOLDm"],
 }
+
+
+def ts_now():
+    return datetime.now().strftime("%H:%M:%S")
+
+
+def fmt_countdown(sec):
+    sec = max(0, int(sec))
+    m, s = divmod(sec, 60)
+    return f"{m}m {s:02d}s"
 
 
 def get_entry_config(base_sym):
@@ -155,24 +167,24 @@ def can_pass_entry_guards(now, sym, broker_sym, side, mid_px, last_order_ts, las
     """Shared guard checks for limit-triggered entries."""
     if (now - last_order_ts) < ORDER_COOLDOWN_SEC:
         rem_m = max(1, int((ORDER_COOLDOWN_SEC - (now - last_order_ts) + 59) // 60))
-        print(f"[GUARD] Order Cooldown active ({rem_m}m left) — skipping {side} {broker_sym}")
+        print(f"[{ts_now()}] [GUARD] Order Cooldown active ({rem_m}m left) — skipping {side} {broker_sym}")
         return False
 
     sl_rem = recent_sl_cooldown_left(now)
     if sl_rem > 0:
         rem_m = max(1, (sl_rem + 59) // 60)
-        print(f"[GUARD] Post-SL Cooldown active ({rem_m}m left) — skipping {side} {broker_sym}")
+        print(f"[{ts_now()}] [GUARD] Post-SL Cooldown active ({rem_m}m left) — skipping {side} {broker_sym}")
         return False
 
     if last_order_side and side != last_order_side and (now - last_order_ts) < FLIP_COOLDOWN_SEC:
         rem_m = max(1, int((FLIP_COOLDOWN_SEC - (now - last_order_ts) + 59) // 60))
-        print(f"[GUARD] Direction Flip ({last_order_side}->{side}) blocked for {rem_m}m")
+        print(f"[{ts_now()}] [GUARD] Direction Flip ({last_order_side}->{side}) blocked for {rem_m}m")
         return False
 
     dedupe_dist = get_zone_dedupe_dist(sym)
     active_zones = [z for z in recent_zones if (now - z[0]) < 1800]
     if any(z[1] == sym and z[2] == side and abs(mid_px - z[3]) < dedupe_dist for z in active_zones):
-        print(f"[GUARD] Zone Dedupe (<{dedupe_dist} on {sym}) — skipping repeat {side} @ {mid_px}")
+        print(f"[{ts_now()}] [GUARD] Zone Dedupe (<{dedupe_dist} on {sym}) — skipping repeat {side} @ {mid_px}")
         return False
 
     return True
@@ -193,7 +205,7 @@ def connect_mt5():
     acct = mt5.account_info()
     if acct is None:
         raise RuntimeError("MT5 connected, but no trading account is logged in.")
-    print(f"[MT5] Connected | Broker: {acct.company} | Server: {acct.server} | Login: {acct.login} | Balance: {acct.balance} {acct.currency}")
+    print(f"[{ts_now()}] [MT5] Connected | Broker: {acct.company} | Server: {acct.server} | Login: {acct.login} | Balance: {acct.balance} {acct.currency}")
     return acct
 
 
@@ -216,8 +228,8 @@ def resolve_broker_symbol(base_sym):
 
 
 def fetch_chart_analysis(sym):
-    """Fetch live 6-AI Fast Deep Chart Analysis synced with Web Dashboard (M15 + H1)."""
-    url = f"{CLOUD_URL}/api/analyze_charts_pro"
+    """Fetch fresh live 6-AI Fast Deep Chart Analysis synced with Web Dashboard (M15 + H1)."""
+    url = f"{CLOUD_URL}/api/analyze_charts_pro?t={int(time.time())}"
     payload = json.dumps({
         "symbol": sym,
         "timeframe": PRIMARY_TF,
@@ -227,11 +239,18 @@ def fetch_chart_analysis(sym):
         "ai_model": "consensus-6",
         "use_ai": True,
         "fast_mode": True,
+        "refresh": True,
+        "force_refresh": True,
     }).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=payload,
-        headers={"Content-Type": "application/json", "User-Agent": "AKAMAI-MT5-ChartAuto/2.3"},
+        headers={
+            "Content-Type": "application/json",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
+            "User-Agent": "AKAMAI-MT5-ChartAuto/2.4",
+        },
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=25) as resp:
@@ -273,7 +292,7 @@ def place_mt5_order(base_sym, broker_sym, side, sl, tp_val, entry_mode="LIMIT"):
     tick = mt5.symbol_info_tick(broker_sym)
     info = mt5.symbol_info(broker_sym)
     if tick is None or info is None:
-        print(f"[SKIP] No live MT5 tick for {broker_sym}")
+        print(f"[{ts_now()}] [SKIP] No live MT5 tick for {broker_sym}")
         return False
 
     lot_size = get_lot_size(base_sym)
@@ -281,7 +300,7 @@ def place_mt5_order(base_sym, broker_sym, side, sl, tp_val, entry_mode="LIMIT"):
 
     spread_pts = getattr(info, "spread", 0)
     if spread_pts and spread_pts > max_spread_pts:
-        print(f"[GUARD] Spread too high for {base_sym} ({spread_pts} pts > {max_spread_pts}) — skipping {side} {broker_sym}")
+        print(f"[{ts_now()}] [GUARD] Spread too high for {base_sym} ({spread_pts} pts > {max_spread_pts}) — skipping {side} {broker_sym}")
         return False
 
     order_type = mt5.ORDER_TYPE_BUY if side == "BUY" else mt5.ORDER_TYPE_SELL
@@ -291,14 +310,14 @@ def place_mt5_order(base_sym, broker_sym, side, sl, tp_val, entry_mode="LIMIT"):
     tp_val = round(float(tp_val), digits) if tp_val else 0.0
 
     if side == "BUY" and ((sl_val and sl_val >= price) or (tp_val and tp_val <= price)):
-        print(f"[GUARD] Invalid BUY levels vs Ask={price}: SL={sl_val}, TP={tp_val}")
+        print(f"[{ts_now()}] [GUARD] Invalid BUY levels vs Ask={price}: SL={sl_val}, TP={tp_val}")
         return False
     if side == "SELL" and ((sl_val and sl_val <= price) or (tp_val and tp_val >= price)):
-        print(f"[GUARD] Invalid SELL levels vs Bid={price}: SL={sl_val}, TP={tp_val}")
+        print(f"[{ts_now()}] [GUARD] Invalid SELL levels vs Bid={price}: SL={sl_val}, TP={tp_val}")
         return False
 
     if DRY_RUN:
-        print(f"[DRY-RUN {entry_mode}] {side} {lot_size} lot {broker_sym} @ {price:.{digits}f} | SL={sl_val} | TP={tp_val}")
+        print(f"[{ts_now()}] [DRY-RUN {entry_mode}] {side} {lot_size} lot {broker_sym} @ {price:.{digits}f} | SL={sl_val} | TP={tp_val}")
         return True
 
     req = {
@@ -320,9 +339,9 @@ def place_mt5_order(base_sym, broker_sym, side, sl, tp_val, entry_mode="LIMIT"):
         req["type_filling"] = mt5.ORDER_FILLING_FOK
         res = mt5.order_send(req)
     if res and res.retcode == mt5.TRADE_RETCODE_DONE:
-        print(f"[LIVE {entry_mode}] {side} {lot_size} {broker_sym} @ {res.price} | SL={sl_val} | TP={tp_val} | Ticket #{res.order}")
+        print(f"[{ts_now()}] [LIVE {entry_mode}] {side} {lot_size} {broker_sym} @ {res.price} | SL={sl_val} | TP={tp_val} | Ticket #{res.order}")
         return True
-    print(f"[ORDER FAILED] retcode={getattr(res, 'retcode', None)} comment={getattr(res, 'comment', '')}")
+    print(f"[{ts_now()}] [ORDER FAILED] retcode={getattr(res, 'retcode', None)} comment={getattr(res, 'comment', '')}")
     return False
 
 
@@ -334,13 +353,16 @@ def main():
     last_order_ts = 0.0
     last_order_side = ""
     last_scan = 0.0
+    last_heartbeat = 0.0
+    was_busy = False
 
     mode_summary = ", ".join(f"{s}={get_entry_config(s)[0]}(>={get_entry_config(s)[1]}%)" for s in ALLOWED_SYMBOLS)
     lot_summary = ", ".join(f"{s}={get_lot_size(s)}" for s in ALLOWED_SYMBOLS)
     spread_summary = ", ".join(f"{s}<={get_max_spread_points(s)}pts" for s in ALLOWED_SYMBOLS)
     print(
-        f"[XAU-LIMIT-AUTO] Running | TF={PRIMARY_TF}/{HTF_BIAS} | Symbols={ALLOWED_SYMBOLS} | "
-        f"DRY_RUN={DRY_RUN} | Modes=({mode_summary}) | Lots=({lot_summary}) | Spreads=({spread_summary})"
+        f"[{ts_now()}] [XAU-LIMIT-AUTO] Running | TF={PRIMARY_TF}/{HTF_BIAS} | Symbols={ALLOWED_SYMBOLS} | "
+        f"AutoRefresh={CHART_REFRESH_SEC}s ({CHART_REFRESH_SEC // 60}m) | DRY_RUN={DRY_RUN} | "
+        f"Modes=({mode_summary}) | Lots=({lot_summary}) | Spreads=({spread_summary})"
     )
 
     while True:
@@ -352,28 +374,36 @@ def main():
             active_busy, busy_reason = has_active_exposure(positions, pending_orders)
             open_count = len(positions)
 
+            # Immediately trigger a fresh auto-refresh once an active trade closes
+            if AUTO_REFRESH_ON_CLOSE and was_busy and not active_busy and open_count == 0:
+                print(f"[{ts_now()}] [AUTO-REFRESH] Previous MT5 trade closed — triggering immediate fresh scan.")
+                last_scan = 0.0
+            was_busy = active_busy
+
             if (now - last_scan) >= CHART_REFRESH_SEC:
                 last_scan = now
+                print(f"[{ts_now()}] [AUTO-REFRESH] Fetching fresh {PRIMARY_TF}/{HTF_BIAS} chart analysis (next in {fmt_countdown(CHART_REFRESH_SEC)})...")
                 if active_busy or open_count >= MAX_OPEN_TRADES:
                     pending_limits.clear()
-                    print(f"[HOLD] Active trade on MT5 ({busy_reason}) — pausing new signals until closed.")
+                    print(f"[{ts_now()}] [HOLD] Active trade on MT5 ({busy_reason}) — pausing new signals until closed.")
                 else:
                     for sym in ALLOWED_SYMBOLS:
                         try:
                             ca = fetch_chart_analysis(sym)
                             if not ca:
+                                print(f"[{ts_now()}] [AUTO-REFRESH] Empty or non-ok response for {sym}")
                                 continue
                             side = str(ca.get("side") or "WAIT").upper()
                             if side not in ("BUY", "SELL"):
                                 pending_limits.pop(sym, None)
-                                print(f"[SCAN {PRIMARY_TF}] {sym}: WAIT (no aligned entry)")
+                                print(f"[{ts_now()}] [SCAN {PRIMARY_TF}] {sym}: WAIT (no aligned entry)")
                                 continue
 
                             agree = int(ca.get("agree_count") or 0)
                             conf = float(ca.get("confidence") or 0)
                             if agree > 0 and agree < MIN_AI_AGREE:
                                 pending_limits.pop(sym, None)
-                                print(f"[SCAN {PRIMARY_TF}] {sym} {side}: Weak AI consensus ({agree}/6 < {MIN_AI_AGREE}/6) — skipped")
+                                print(f"[{ts_now()}] [SCAN {PRIMARY_TF}] {sym} {side}: Weak AI consensus ({agree}/6 < {MIN_AI_AGREE}/6) — skipped")
                                 continue
 
                             e_lo = ca.get("entry_low")
@@ -386,24 +416,25 @@ def main():
                             if e_lo is None or e_hi is None or sl is None or (tp1 is None and tp2 is None):
                                 continue
 
-                            if tp3 is not None and (conf >= 80 or agree >= 5):
-                                target_tp = float(tp3)
-                                tp_label = "TP3"
+                            # Take Profit strictly at TP1 (+$10) for fast scalping & sync with Auto-Unlock
+                            if tp1 is not None:
+                                target_tp = float(tp1)
+                                tp_label = "TP1"
                             elif tp2 is not None:
                                 target_tp = float(tp2)
                                 tp_label = "TP2"
                             else:
-                                target_tp = float(tp1)
-                                tp_label = "TP1"
+                                target_tp = float(tp3)
+                                tp_label = "TP3"
 
                             key = f"{sym}|{PRIMARY_TF}|{side}|{round(float(e_lo), 2)}|{round(float(e_hi), 2)}|{round(float(sl), 2)}"
                             if key in executed:
-                                print(f"[DONE] {sym} {side} zone {e_lo}-{e_hi} already executed earlier.")
+                                print(f"[{ts_now()}] [DONE] {sym} {side} zone {e_lo}-{e_hi} already executed earlier.")
                                 continue
 
                             bsym = resolve_broker_symbol(sym)
                             if not bsym:
-                                print(f"[WARN] MT5 symbol NOT FOUND for {sym}")
+                                print(f"[{ts_now()}] [WARN] MT5 symbol NOT FOUND for {sym}")
                                 continue
 
                             mid_px = (float(e_lo) + float(e_hi)) / 2.0
@@ -411,7 +442,7 @@ def main():
 
                             if is_immediate_signal(sym, ot, conf):
                                 if can_pass_entry_guards(now, sym, bsym, side, mid_px, last_order_ts, last_order_side, recent_zones):
-                                    print(f"[SIGNAL NOW {sym_mode}] {bsym} {side} ({ot}, {agree}/6 AI, conf={conf}%) -> {tp_label}={target_tp}")
+                                    print(f"[{ts_now()}] [SIGNAL NOW {sym_mode}] {bsym} {side} ({ot}, {agree}/6 AI, conf={conf}%) -> {tp_label}={target_tp}")
                                     if place_mt5_order(sym, bsym, side, float(sl), target_tp, entry_mode="SIGNAL"):
                                         last_order_ts = now
                                         last_order_side = side
@@ -420,6 +451,7 @@ def main():
                                         save_executed(executed)
                                         pending_limits.clear()
                                         active_busy = True
+                                        was_busy = True
                                         break
                                 continue
 
@@ -437,11 +469,26 @@ def main():
                             btick = mt5.symbol_info_tick(bsym)
                             px_info = f"MT5 {bsym}: Bid={btick.bid} Ask={btick.ask}" if btick else f"MT5 tick unavailable for {bsym}"
                             print(
-                                f"[WATCH LIMIT {sym_mode}/{PRIMARY_TF}] {sym} {side} ({ot}, {agree}/6 AI, Lot={get_lot_size(sym)}) "
+                                f"[{ts_now()}] [WATCH LIMIT {sym_mode}/{PRIMARY_TF}] {sym} {side} ({ot}, {agree}/6 AI, Lot={get_lot_size(sym)}) "
                                 f"Zone: {e_lo}–{e_hi} | SL={sl} | {tp_label}={target_tp} | {px_info}"
                             )
                         except Exception as ex:
-                            print(f"[WARN] Chart Analysis error ({sym}): {ex}")
+                            print(f"[{ts_now()}] [WARN] Chart Analysis error ({sym}): {ex}")
+
+            # Live heartbeat log showing MT5 price & auto-refresh countdown
+            if (now - last_heartbeat) >= HEARTBEAT_SEC:
+                last_heartbeat = now
+                next_in = fmt_countdown(CHART_REFRESH_SEC - (now - last_scan))
+                if active_busy:
+                    print(f"[{ts_now()}] [ALIVE] {busy_reason} | Next auto-refresh in {next_in}")
+                elif pending_limits:
+                    for sym, plan in pending_limits.items():
+                        bsym = resolve_broker_symbol(sym)
+                        tick = mt5.symbol_info_tick(bsym) if bsym else None
+                        px = f"Bid={tick.bid} Ask={tick.ask}" if tick else "no tick"
+                        print(f"[{ts_now()}] [ALIVE] Watching {sym} {plan['side']} {plan['low']}–{plan['high']} | {px} | Next auto-refresh in {next_in}")
+                else:
+                    print(f"[{ts_now()}] [ALIVE] No active limit zone | Next auto-refresh in {next_in}")
 
             if not active_busy and open_count < MAX_OPEN_TRADES:
                 for sym in list(pending_limits.keys()):
@@ -460,7 +507,7 @@ def main():
                         if not can_pass_entry_guards(now, sym, broker_sym, plan["side"], mid_px, last_order_ts, last_order_side, recent_zones):
                             pending_limits.pop(sym, None)
                             continue
-                        print(f"[HIT LIMIT] {broker_sym} Bid={tick.bid} Ask={tick.ask} strictly inside {plan['low']}–{plan['high']}")
+                        print(f"[{ts_now()}] [HIT LIMIT] {broker_sym} Bid={tick.bid} Ask={tick.ask} strictly inside {plan['low']}–{plan['high']}")
                         if place_mt5_order(sym, broker_sym, plan["side"], plan["sl"], plan["tp1"], entry_mode="LIMIT"):
                             last_order_ts = now
                             last_order_side = plan["side"]
@@ -468,12 +515,13 @@ def main():
                             executed.add(plan["key"])
                             save_executed(executed)
                             pending_limits.clear()
+                            was_busy = True
                             break
         except KeyboardInterrupt:
-            print("\n[XAU-LIMIT-AUTO] Stopped by user.")
+            print(f"\n[{ts_now()}] [XAU-LIMIT-AUTO] Stopped by user.")
             break
         except Exception as exc:
-            print(f"[WARN] Loop error: {exc}")
+            print(f"[{ts_now()}] [WARN] Loop error: {exc}")
         time.sleep(TICK_CHECK_SEC)
 
 

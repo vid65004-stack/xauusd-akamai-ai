@@ -1317,3 +1317,129 @@ def should_unlock_buy_limit_on_dxy(
             return True, f"DXY_AGAINST_BUY_{pt_move:+.2f}"
 
     return False, "DXY_OK"
+# === STRICT_SAFETY_FILTERS_ADDON ===
+def apply_strict_safety_filters(
+    result: dict,
+    min_rr: float = 1.0,
+    min_vol_ratio: float = 0.8,
+) -> dict:
+    """
+    Append-only safety filter for /api/analyze_charts_pro & analyze_chart_style.
+    Automatically converts BUY/SELL to WAIT when:
+      1. Setup grade is [C Sniper]
+      2. Volume ratio is below min_vol_ratio (default 0.8x)
+      3. DXY is moving against the XAUUSD direction
+      4. Risk-to-Reward (R:R) to TP1 is below min_rr (default 1.0)
+    """
+    if not isinstance(result, dict):
+        return result
+
+    side = str(result.get("side") or result.get("signal") or "WAIT").strip().upper()
+    if side not in ("BUY", "SELL"):
+        return result
+
+    reasons = []
+    card_text = " ".join([
+        str(result.get("order_flow") or ""),
+        str(result.get("reason") or ""),
+        str(result.get("summary") or ""),
+        str(result.get("dxy_note") or ""),
+        " ".join(str(x) for x in (result.get("notes") or [])),
+        " ".join(str(x) for x in (result.get("warnings") or [])),
+    ]).upper()
+
+    # 1. Block [C Sniper] grade
+    if "[C SNIPER]" in card_text or str(result.get("sniper_grade") or "").upper() == "C":
+        reasons.append("Weak setup grade ([C Sniper])")
+
+    # 2. Block low volume
+    vol_ratio = result.get("vol_ratio")
+    if vol_ratio is not None:
+        try:
+            if float(vol_ratio) < min_vol_ratio:
+                reasons.append(f"Low volume ({float(vol_ratio):.2f}x < {min_vol_ratio:.1f}x)")
+        except (TypeError, ValueError):
+            pass
+
+    # 3. Block counter-DXY setups
+    if side == "SELL" and ("DXY DOWN" in card_text or "MOVING AGAINST XAUUSD SELL" in card_text):
+        reasons.append("DXY moving DOWN against XAUUSD SELL")
+    elif side == "BUY" and ("DXY UP" in card_text or "MOVING AGAINST XAUUSD BUY" in card_text):
+        reasons.append("DXY moving UP against XAUUSD BUY")
+
+    # 4. Block low R:R to TP1
+    e_lo = result.get("entry_low")
+    e_hi = result.get("entry_high")
+    zone = result.get("entry_zone")
+    if (e_lo is None or e_hi is None) and isinstance(zone, (tuple, list)) and len(zone) == 2:
+        e_lo, e_hi = zone[0], zone[1]
+
+    sl = result.get("sl")
+    tp1 = result.get("tp1")
+    if None not in (e_lo, e_hi, sl, tp1):
+        try:
+            mid_entry = (float(e_lo) + float(e_hi)) / 2.0
+            risk = abs(mid_entry - float(sl))
+            reward = abs(float(tp1) - mid_entry)
+            if risk > 0:
+                rr = reward / risk
+                if rr < min_rr:
+                    reasons.append(f"R:R to TP1 too low (1:{rr:.2f} < 1:{min_rr:.1f})")
+        except (TypeError, ValueError):
+            pass
+    elif result.get("rr_tp1") is not None:
+        try:
+            rr_val = float(result["rr_tp1"])
+            if rr_val < min_rr:
+                reasons.append(f"R:R to TP1 too low (1:{rr_val:.2f} < 1:{min_rr:.1f})")
+        except (TypeError, ValueError):
+            pass
+
+    if reasons:
+        result["side"] = "WAIT"
+        result["signal"] = "WAIT"
+        result["status"] = "WAIT"
+        result["blocked_reason"] = " | ".join(reasons)
+        result["reason"] = f"WAIT — Filtered: {result['blocked_reason']}"
+        result["ok"] = True
+
+    return result
+
+
+# === DXY_SELL_LIMIT_AUTO_UNLOCK ===
+def should_unlock_sell_limit_on_dxy(
+    side: str,
+    dxy_now: float | None = None,
+    dxy_prev: float | None = None,
+    dxy_change_pct: float | None = None,
+    max_adverse_pct: float = 0.0025,
+    max_adverse_pts: float = 0.30,
+) -> tuple[bool, str]:
+    """
+    Mirror of should_unlock_buy_limit_on_dxy for SELL setups:
+    returns (True, reason) when DXY drops strongly against a pinned SELL limit.
+    """
+    if str(side or "").upper() != "SELL":
+        return False, "NOT_SELL"
+
+    if dxy_change_pct is not None:
+        try:
+            pct = float(dxy_change_pct)
+            if pct <= -abs(max_adverse_pct):
+                return True, f"DXY_DROP_PCT_{pct:.4f}"
+        except (TypeError, ValueError):
+            pass
+
+    try:
+        now_val = float(dxy_now) if dxy_now is not None else None
+        prev_val = float(dxy_prev) if dxy_prev is not None else None
+    except (TypeError, ValueError):
+        now_val, prev_val = None, None
+
+    if now_val is not None and prev_val is not None and prev_val > 0:
+        pct_move = (now_val - prev_val) / prev_val
+        pt_move = now_val - prev_val
+        if pct_move <= -abs(max_adverse_pct) or pt_move <= -abs(max_adverse_pts):
+            return True, f"DXY_AGAINST_SELL_{pt_move:+.2f}"
+
+    return False, "DXY_OK"
