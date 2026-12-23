@@ -16,3 +16,6 @@ daily_signal_journal.json
 daily_signal_journal.json
 __pycache__/
 user_access_data.json
+
+members_unlock.csv
+members_unlock.json
