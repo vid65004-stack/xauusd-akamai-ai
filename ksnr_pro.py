@@ -7,6 +7,7 @@ Additive K-SNR Auto Signal Blueprint (/api/ksnr_signal) for AKAMAI AI SIGNAL.
   - Only outputs BUY LIMIT / SELL LIMIT when HTF trend is clear and price is approaching a verified K-SNR zone.
 - Supports 4 selectable entry strategies: instant, tight_sl, mtf, vip_pro.
 - Strong Limit Only filter (Score >= 6, H1 ADX >= 18, no dead rollover) in /api/chart_analyzer_pro.
+- 4 Combo Bonus Strategies (+1 each, non-blocking): SMT Divergence (XAGUSD), PDH/PDL, Round Numbers, Breaker Block.
 - Lock (15m / 900s) applies to Limit prices + Auto-Unlock on SL/TP hit.
 - Cooldown (300s), $3.00 gap, Same-Candle, and Guard filters REMOVED.
 """
@@ -896,6 +897,22 @@ def _build_chart_terminal_signal(
         notes.append(f"🕒 Session: {kz['session']}{' 🔥' if kz['is_killzone'] else ''}.")
     if dxy_note:
         notes.append(f"💵 {dxy_note}.")
+
+    # Show 4 Combo Bonus Confluence Notes on Analyze Charts too
+    if side in ("BUY", "SELL"):
+        smt_ok, smt_lbl = _check_smt_divergence(m15_c, disp_sym, side)
+        if smt_ok:
+            notes.append(f"🔥 {smt_lbl}.")
+        pd_liq_ok, pd_liq_lbl = _check_pdh_pdl(mt5_sym, disp_sym, spot, side)
+        if pd_liq_ok:
+            notes.append(f"📍 {pd_liq_lbl}.")
+        rn_ok, rn_lbl = _check_round_number(spot, step=10.0, tol=1.50)
+        if rn_ok:
+            notes.append(f"🎯 {rn_lbl}.")
+        bb_ok, bb_lbl = _check_breaker_block(m15_c, side, spot, m15_atr)
+        if bb_ok:
+            notes.append(f"🧱 {bb_lbl}.")
+
     for w in sc_warns:
         notes.append(f"⚠️ {w}.")
 
@@ -1084,6 +1101,79 @@ def _check_red_folder_news(window_minutes=30):
     return False, ""
 
 
+# === 4 COMBO BONUS STRATEGIES: SMT (XAGUSD), PDH/PDL, Round Numbers, Breaker Block ===
+def _check_smt_divergence(m15_c, disp_sym, side):
+    """SMT Divergence: Compare XAUUSD recent swing vs XAGUSD (Silver)."""
+    if disp_sym != "XAUUSD" or not m15_c or len(m15_c) < 16:
+        return False, ""
+    try:
+        xag_c, _, _ = _get_chart_candles("XAGUSD", "XAGUSD", "M15")
+        if not xag_c or len(xag_c) < 16:
+            return False, ""
+        g_prev_lo = min(c["low"] for c in m15_c[-16:-5])
+        g_rec_lo = min(c["low"] for c in m15_c[-5:])
+        s_prev_lo = min(c["low"] for c in xag_c[-16:-5])
+        s_rec_lo = min(c["low"] for c in xag_c[-5:])
+
+        g_prev_hi = max(c["high"] for c in m15_c[-16:-5])
+        g_rec_hi = max(c["high"] for c in m15_c[-5:])
+        s_prev_hi = max(c["high"] for c in xag_c[-16:-5])
+        s_rec_hi = max(c["high"] for c in xag_c[-5:])
+
+        if side == "BUY" and g_rec_lo < g_prev_lo and s_rec_lo >= s_prev_lo:
+            return True, "SMT Divergence (XAU Lower Low vs XAG Higher Low)"
+        if side == "SELL" and g_rec_hi > g_prev_hi and s_rec_hi <= s_prev_hi:
+            return True, "SMT Divergence (XAU Higher High vs XAG Lower High)"
+    except Exception:
+        pass
+    return False, ""
+
+
+def _check_pdh_pdl(mt5_sym, disp_sym, price, side, tol=2.0):
+    """Previous Day High (PDH) / Previous Day Low (PDL) liquidity check."""
+    try:
+        d1_c, _, _ = _get_chart_candles(mt5_sym, disp_sym, "H1")
+        if not d1_c or len(d1_c) < 30:
+            return False, ""
+        prev_day = d1_c[-30:-6]
+        pdh = max(c["high"] for c in prev_day)
+        pdl = min(c["low"] for c in prev_day)
+        if side == "SELL" and abs(price - pdh) <= tol:
+            return True, f"Near PDH Liquidity (${pdh:,.2f})"
+        if side == "BUY" and abs(price - pdl) <= tol:
+            return True, f"Near PDL Liquidity (${pdl:,.2f})"
+    except Exception:
+        pass
+    return False, ""
+
+
+def _check_round_number(price, step=10.0, tol=1.50):
+    """Psychological round number check ($10 / $25 / $50 on XAUUSD)."""
+    if not price:
+        return False, ""
+    nearest = round(float(price) / step) * step
+    if abs(float(price) - nearest) <= tol:
+        return True, f"Round Level (${nearest:,.0f})"
+    return False, ""
+
+
+def _check_breaker_block(m15_c, side, price, atr):
+    """Detect invalidated Order Block (Breaker Block) near entry price."""
+    if not m15_c or len(m15_c) < 20:
+        return False, ""
+    bars = m15_c[-20:-2]
+    tol = max(atr * 0.6, 1.50)
+    for i in range(1, len(bars) - 2):
+        c = bars[i]
+        if side == "SELL" and c["close"] > c["open"]:
+            if bars[-1]["close"] < c["low"] and abs(price - c["low"]) <= tol:
+                return True, "Bearish Breaker Block"
+        elif side == "BUY" and c["close"] < c["open"]:
+            if bars[-1]["close"] > c["high"] and abs(price - c["high"]) <= tol:
+                return True, "Bullish Breaker Block"
+    return False, ""
+
+
 def _build_chart_analyzer_limit(sym):
     disp_sym = _normalize_disp_sym(sym)
     dec = _symbol_decimals(disp_sym)
@@ -1178,6 +1268,27 @@ def _build_chart_analyzer_limit(sym):
         score += 1
         reasons.append(vol_lbl)
 
+    # --- 4 Combo Bonus Strategies (+1 each, non-blocking) ---
+    smt_ok, smt_lbl = _check_smt_divergence(m15_c, disp_sym, side)
+    if smt_ok:
+        score += 1
+        reasons.append(smt_lbl)
+
+    pd_liq_ok, pd_liq_lbl = _check_pdh_pdl(disp_sym, disp_sym, spot, side)
+    if pd_liq_ok:
+        score += 1
+        reasons.append(pd_liq_lbl)
+
+    rn_ok, rn_lbl = _check_round_number(spot, step=10.0, tol=1.50)
+    if rn_ok:
+        score += 1
+        reasons.append(rn_lbl)
+
+    bb_ok, bb_lbl = _check_breaker_block(m15_c, side, spot, atr)
+    if bb_ok:
+        score += 1
+        reasons.append(bb_lbl)
+
     news_blocked, news_warn = _check_red_folder_news(window_minutes=30)
     if news_blocked:
         sc_warns.append(news_warn)
@@ -1242,7 +1353,7 @@ def _build_chart_analyzer_limit(sym):
     fmt = lambda v: f"${v:,.{dec}f}"
     move_verb = "falls" if side == "BUY" else "rises"
     note = (
-        f"🔥 A+ STRONG {side} LIMIT ({score}/11): {side.lower()} limit between {fmt(zone_lo)} and {fmt(zone_hi)} "
+        f"🔥 A+ STRONG {side} LIMIT ({score}/15): {side.lower()} limit between {fmt(zone_lo)} and {fmt(zone_hi)} "
         f"when price {move_verb} to it. ({' • '.join(reasons)} • {swing_txt})."
     )
     cancel_rule = f"Wrong if price reaches stop {fmt(sl)} • cancelled if price reaches TP2 {fmt(tp2)} before entry fills."
@@ -1301,7 +1412,6 @@ def _lock_limit_only(res, symbol, tf_label):
     now_t = time.time()
     cached = _LIMIT_PRICE_LOCK.get(key)
     if cached and (now_t - cached["ts"]) < _LIMIT_LOCK_SECONDS:
-        # Check live price for Auto-Unlock (SL or TP2 hit)
         cur_px = None
         try:
             tk = mt5.symbol_info_tick(symbol)
@@ -1311,7 +1421,6 @@ def _lock_limit_only(res, symbol, tf_label):
             pass
         if not _is_limit_hit_sl_or_tp(cached["data"], cur_px):
             return dict(cached["data"])
-        # Auto-unlock triggered: fall through to store the new setup
 
     _LIMIT_PRICE_LOCK[key] = {"ts": now_t, "data": dict(res)}
     return res
@@ -1399,7 +1508,6 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         now_t = time.time()
         cached = _ca_pro_cache.get(sym)
         if cached and (now_t - cached.get("_ts", 0)) < 900.0:  # 15 minutes Limit lock
-            # Check live spot for Auto-Unlock (SL or TP2 hit)
             cur_px = None
             try:
                 _, cur_px, _ = _get_chart_candles(sym, sym, "M1")
