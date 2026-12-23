@@ -9,7 +9,7 @@ Additive K-SNR Auto Signal Blueprint (/api/ksnr_signal) for AKAMAI AI SIGNAL.
 - Strong Limit Only filter (Score >= 6, H1 ADX >= 18, no dead rollover) in /api/chart_analyzer_pro.
 - 4 Combo Bonus Strategies (+1 each, non-blocking): SMT Divergence (XAGUSD), PDH/PDL, Round Numbers, Breaker Block.
 - Lock (15m / 900s) applies to Limit prices + Auto-Unlock on SL/TP hit.
-- Cooldown (300s), $3.00 gap, Same-Candle, and Guard filters REMOVED.
+- Strict Safety Filters integrated via signal_engine.apply_strict_safety_filters.
 """
 import datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -19,6 +19,7 @@ import time
 import urllib.request
 import MetaTrader5 as mt5
 from flask import Blueprint, jsonify, request
+from signal_engine import apply_strict_safety_filters
 
 TF_MAP = {
     "M1": mt5.TIMEFRAME_M1,
@@ -800,7 +801,7 @@ def _build_chart_terminal_signal(
     both_aligned = side in ("BUY", "SELL")
     if disp_sym == "XAUUSD":
         sl_dist = max(12.0, round(m15_atr * 1.5, 2))
-        tp1_d, tp2_d, tp3_d = 10.0, 15.0, 20.0
+        tp1_d, tp2_d, tp3_d = sl_dist, round(sl_dist * 1.5, 2), round(sl_dist * 2.0, 2)
     else:
         sl_dist = round(max(m15_atr * 1.5, spot * 0.0015), dec)
         tp1_d = round(sl_dist * 1.2, dec)
@@ -941,6 +942,8 @@ def _build_chart_terminal_signal(
         "tp2": tp2,
         "tp3": tp3,
         "rr_tp1": rr_tp1,
+        "vol_ratio": vol_ratio,
+        "dxy_note": dxy_note,
         "notes": notes,
         "why_lines": why_lines,
     }
@@ -1569,15 +1572,13 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
     return bp
 
 
-# === Cooldown / $3.00 Gap / Same-Candle / HTF Guard REMOVED (Pass-through) ===
+# === Strict Safety Filter Integration ===
 def _apply_pro_ksnr_guard(res, symbol, tf_label="M15", cooldown_seconds=0, min_price_distance=0.0):
-    """
-    Guard, Cooldown (300s), $3.00 gap, Same-Candle, and HTF Bullish SELL block removed.
-    Passes signals straight through unchanged.
-    """
+    """Apply strict safety filters (block [C Sniper], low volume, counter-DXY, low R:R)."""
     if not isinstance(res, dict) or not res.get("ok"):
         return res
     out = dict(res)
-    out["guard_status"] = "PASSED"
-    out["guard_reason"] = "DISABLED"
+    out = apply_strict_safety_filters(out, min_rr=1.0, min_vol_ratio=0.8)
+    out["guard_status"] = "BLOCKED" if out.get("blocked_reason") else "PASSED"
+    out["guard_reason"] = out.get("blocked_reason") or "OK"
     return out
