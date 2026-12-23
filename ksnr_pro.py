@@ -1069,9 +1069,9 @@ def _check_volume_and_wick(m15_c, side):
 
 
 def _check_red_folder_news(window_minutes=30):
-    """Auto High-Impact USD Red Folder News filter via ForexFactory JSON (cached 15m)."""
+    """Auto High-Impact USD Red Folder News filter via ForexFactory JSON (cached 2h)."""
     now_t = time.time()
-    if (now_t - _news_cache["ts"]) > 900.0 or not _news_cache["events"]:
+    if (now_t - _news_cache["ts"]) > 7200.0 or not _news_cache["events"]:
         try:
             url = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
