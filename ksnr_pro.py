@@ -8,15 +8,13 @@ Additive K-SNR Auto Signal Blueprint (/api/ksnr_signal) for AKAMAI AI SIGNAL.
 - Supports 4 selectable entry strategies: instant, tight_sl, mtf, vip_pro.
 - Strong Limit Only filter (Score >= 6, H1 ADX >= 18, no dead rollover) in /api/chart_analyzer_pro.
 - 4 Combo Bonus Strategies (+1 each, non-blocking): SMT Divergence (XAGUSD), PDH/PDL, Round Numbers, Breaker Block.
-- Persistent Lock (15m / 900s) saved to JSON + Unified Auto-Unlock on SL/TP2 hit.
-- A+ Auto-Trade Gate (is_aplus_trade_allowed) checking fallback flag, ADX >= 20, RSI anti-chase, rollover, and red-folder news.
+- Lock (15m / 900s) applies to Limit prices + Auto-Unlock on SL/TP hit.
 - Cooldown (300s), $3.00 gap, Same-Candle, and Guard filters REMOVED.
 """
 import datetime
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
-import threading
 import time
 import urllib.request
 import MetaTrader5 as mt5
@@ -30,31 +28,6 @@ TF_MAP = {
     "H1": mt5.TIMEFRAME_H1,
     "H4": mt5.TIMEFRAME_H4,
 }
-
-# === Persistent Atomic JSON Lock Storage (Survives Render Restart/Redeploy) ===
-_PERSIST_LOCK = threading.Lock()
-_PERSIST_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ksnr_limit_locks.json")
-
-
-def _load_persist_locks():
-    if not os.path.exists(_PERSIST_PATH):
-        return {}
-    try:
-        with open(_PERSIST_PATH, "r", encoding="utf-8") as f:
-            d = json.load(f)
-            return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
-
-
-def _save_persist_locks(data):
-    try:
-        tmp = _PERSIST_PATH + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, _PERSIST_PATH)
-    except Exception:
-        pass
 
 
 def _ema_series(vals, period):
@@ -105,7 +78,7 @@ def _htf_bias(symbol, tf_label):
 
 def _analyze_tf(symbol, tf_label, mode="scalping", strategy="instant", strong_only=True):
     tf = TF_MAP.get(tf_label.upper(), mt5.TIMEFRAME_M5)
-    rates = mt5.copy_rates_from_pos(symbol, tf, 1, 100)  # closed bars only
+    rates = mt5.copy_rates_from_pos(symbol, tf, 0, 100)
     tick = mt5.symbol_info_tick(symbol)
     if rates is None or len(rates) < 35:
         return None
@@ -168,6 +141,7 @@ def _analyze_tf(symbol, tf_label, mode="scalping", strategy="instant", strong_on
         and body_ratio >= min_body
     )
 
+    # Score Buy vs Sell A+ Confluence (max ~8 pts)
     buy_score = 0
     sell_score = 0
     buy_reasons = []
@@ -207,6 +181,7 @@ def _analyze_tf(symbol, tf_label, mode="scalping", strategy="instant", strong_on
     if 32.0 <= rsi_val <= 62.0 and sell_score > 0:
         sell_score += 1
 
+    # Penalize overextended / counter-RSI chasing
     if overextended or rsi_val > 72.0:
         buy_score = min(buy_score, 2)
     if overextended or rsi_val < 28.0:
@@ -240,6 +215,7 @@ def _analyze_tf(symbol, tf_label, mode="scalping", strategy="instant", strong_on
     ask = float(tick.ask) if tick is not None else float(closes[-1]) + 0.30
     now_ict = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7))).strftime("%H:%M:%S ICT")
 
+    # Strong Only Gate: NEVER force random entries or weak limit orders in choppy markets!
     if strong_only and (is_dead_chop or score < min_market_score):
         rr1, rr2 = (2.0, 3.2) if strategy in ("tight_sl", "vip_pro") else (1.6, 2.6)
         dist_sup = bid - recent_low
@@ -355,7 +331,7 @@ def _analyze_tf(symbol, tf_label, mode="scalping", strategy="instant", strong_on
         sl = entry - risk
         tp1 = entry + risk * rr1
         tp2 = entry + risk * rr2
-        why = f"[{strat_label} • {strength} {score}/8] {conf_str} • Support {recent_low:.2f} • RSI {rsi_val:.0f}."
+        why = f"[{strat_label} • {strength} {score}/7] {conf_str} • Support {recent_low:.2f} • RSI {rsi_val:.0f}."
     else:
         entry = bid
         sl_raw = max(last_high, entry + buf) + (atr * 0.12)
@@ -363,7 +339,7 @@ def _analyze_tf(symbol, tf_label, mode="scalping", strategy="instant", strong_on
         sl = entry + risk
         tp1 = entry - risk * rr1
         tp2 = entry - risk * rr2
-        why = f"[{strat_label} • {strength} {score}/8] {conf_str} • Resistance {recent_high:.2f} • RSI {rsi_val:.0f}."
+        why = f"[{strat_label} • {strength} {score}/7] {conf_str} • Resistance {recent_high:.2f} • RSI {rsi_val:.0f}."
 
     return {
         "ok": True,
@@ -486,7 +462,7 @@ _DECIMALS_MAP = {
 }
 
 
-def _resolve_symbol_for_chart(req_sym, state=None, lock=None, broker_symbols=None):
+def _resolve_symbol_for_chart(req_sym, state, lock, broker_symbols=None):
     disp = (req_sym or "XAUUSD").strip().upper()
     if broker_symbols and disp in broker_symbols and broker_symbols[disp]:
         return broker_symbols[disp], disp
@@ -598,34 +574,25 @@ def _get_chart_candles(mt5_sym, disp_sym, tf_label):
 
 
 def _calc_adx_simple(candles, period=14):
-    """Wilder ADX."""
-    if not candles or len(candles) < period * 2 + 1:
+    if not candles or len(candles) < period + 2:
         return 10.0
     trs, pdms, mdms = [], [], []
     for i in range(1, len(candles)):
         h, l, pc = candles[i]["high"], candles[i]["low"], candles[i - 1]["close"]
-        up = h - candles[i - 1]["high"]
-        dn = candles[i - 1]["low"] - l
+        ph, pl = candles[i - 1]["high"], candles[i - 1]["low"]
         trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+        up = h - ph
+        dn = pl - l
         pdms.append(up if (up > dn and up > 0) else 0.0)
         mdms.append(dn if (dn > up and dn > 0) else 0.0)
-
-    def _dx(tr, p, m):
-        if tr <= 0 or p + m <= 0:
-            return 0.0
-        return 100.0 * abs(p - m) / (p + m)
-
-    tr_s, p_s, m_s = sum(trs[:period]), sum(pdms[:period]), sum(mdms[:period])
-    dxs = [_dx(tr_s, p_s, m_s)]
-    for tr, p, m in zip(trs[period:], pdms[period:], mdms[period:]):
-        tr_s += tr - tr_s / period
-        p_s += p - p_s / period
-        m_s += m - m_s / period
-        dxs.append(_dx(tr_s, p_s, m_s))
-    adx = sum(dxs[:period]) / period
-    for d in dxs[period:]:
-        adx = (adx * (period - 1) + d) / period
-    return round(adx, 1)
+    atr_s = sum(trs[-period:]) / float(period)
+    if atr_s <= 0:
+        return 10.0
+    pdi = 100.0 * (sum(pdms[-period:]) / float(period)) / atr_s
+    mdi = 100.0 * (sum(mdms[-period:]) / float(period)) / atr_s
+    if pdi + mdi <= 0:
+        return 10.0
+    return round(100.0 * abs(pdi - mdi) / (pdi + mdi), 1)
 
 
 def _calc_atr_simple(candles, period=14):
@@ -779,47 +746,11 @@ def _check_spread_and_chop(sym, h1_adx, atr, is_dead):
     return warns
 
 
-def is_aplus_trade_allowed(
-    signal: dict,
-    h1_adx: float,
-    m15_rsi: float,
-    is_dead_rollover: bool = False,
-    has_red_news: bool = False,
-):
-    """Return (allowed, reason) so auto-trader only executes high-confluence setups."""
-    if not isinstance(signal, dict) or not signal.get("ok"):
-        return False, "Invalid signal payload"
-
-    if signal.get("is_fallback") is True or signal.get("auto_trade_allowed") is False:
-        return False, "Fallback display signal (not allowed for auto-trade)"
-
-    side = str(signal.get("side") or "").upper()
-    if side not in ("BUY", "SELL", "BUY LIMIT", "SELL LIMIT"):
-        return False, f"Unsupported side: {side}"
-
-    if is_dead_rollover:
-        return False, "Dead rollover window (04:00-06:00 ICT)"
-
-    if has_red_news:
-        return False, "High-impact USD red-folder news buffer"
-
-    if h1_adx < 20.0:
-        return False, f"H1 ADX too weak ({h1_adx:.1f} < 20.0)"
-
-    if "BUY" in side and m15_rsi > 72.0:
-        return False, f"M15 RSI overbought ({m15_rsi:.1f} > 72)"
-
-    if "SELL" in side and m15_rsi < 28.0:
-        return False, f"M15 RSI oversold ({m15_rsi:.1f} < 28)"
-
-    return True, "A+ setup approved"
-
-
 def _build_chart_terminal_signal(
     mt5_sym, disp_sym, tf_label="M15", has_screenshot=False, chart_label="",
     image_b64="", image_mime="image/png", ai_model="consensus-5", use_ai=True
 ):
-    now_ict = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7))).strftime("%Y-%m-%d %H:%M:%S ICT")
+    now_ict = (datetime.datetime.utcnow() + datetime.timedelta(hours=7)).strftime("%Y-%m-%d %H:%M:%S ICT")
     h1_c, _, src_h1 = _get_chart_candles(mt5_sym, disp_sym, "H1")
     m15_c, spot, src_m15 = _get_chart_candles(mt5_sym, disp_sym, tf_label)
     if not h1_c or not m15_c or spot is None:
@@ -843,7 +774,7 @@ def _build_chart_terminal_signal(
     else:
         h1_bias = 0
         macro_label = "Neutral / Range"
-        macro_desc = f"Neutral — H1 EMAs are consolidating (RSI at {h1_rsi:.0f}, ADX at {h1_adx:.0f}); showing fallback LIMIT zone."
+        macro_desc = f"Neutral — H1 EMAs are consolidating (RSI at {h1_rsi:.0f}, ADX at {h1_adx:.0f}); waiting for a clear breakout."
 
     m15_closes = [c["close"] for c in m15_c]
     m15_e9 = _ema_series(m15_closes, 9)[-1]
@@ -867,11 +798,9 @@ def _build_chart_terminal_signal(
     kz = _analyze_killzone_and_asia(m15_c, spot)
     fvg_px, fvg_lbl = _find_fvg_and_ob(m15_c, side if side in ("BUY", "SELL") else ("BUY" if h1_bias >= 0 else "SELL"), spot, m15_atr)
     both_aligned = side in ("BUY", "SELL")
-    is_fallback = False
-
     if disp_sym == "XAUUSD":
         sl_dist = max(12.0, round(m15_atr * 1.5, 2))
-        tp1_d, tp2_d, tp3_d = (round(sl_dist * m, 2) for m in (1.2, 1.8, 2.5))
+        tp1_d, tp2_d, tp3_d = 10.0, 15.0, 20.0
     else:
         sl_dist = round(max(m15_atr * 1.5, spot * 0.0015), dec)
         tp1_d = round(sl_dist * 1.2, dec)
@@ -924,42 +853,18 @@ def _build_chart_terminal_signal(
         tp3 = round(anchor - tp3_d, dec)
         order_type = f"SELL LIMIT • WAIT PULLBACK ({pb_src})" if is_limit else f"SELL @ PULLBACK ZONE ({pb_src})"
         rr_tp1 = f"1:{round(tp1_d / max(sl_dist, 1e-6), 2)}"
-    else:
-        # Fallback LIMIT zone when H1 is Neutral/Range or ADX < 18 (Display Only — flagged is_fallback=True)
-        is_fallback = True
-        if fvg_px is not None:
-            side = "BUY" if float(fvg_px) <= float(spot) else "SELL"
-            anchor = float(fvg_px)
-            pb_src = fvg_lbl or "M15 FVG"
-        elif abs(spot - sup) <= abs(res - spot):
-            side = "BUY"
-            anchor = float(sup)
-            pb_src = "M15 Support Limit"
-        else:
-            side = "SELL"
-            anchor = float(res)
-            pb_src = "M15 Resistance Limit"
-
-        band = round(max(m15_atr * 0.15, spot * 0.0002), dec)
-        entry_low = round(anchor - band, dec)
-        entry_high = round(anchor + band, dec)
-        if side == "BUY":
-            sl = round(anchor - sl_dist, dec)
-            tp1 = round(anchor + tp1_d, dec)
-            tp2 = round(anchor + tp2_d, dec)
-            tp3 = round(anchor + tp3_d, dec)
-        else:
-            sl = round(anchor + sl_dist, dec)
-            tp1 = round(anchor - tp1_d, dec)
-            tp2 = round(anchor - tp2_d, dec)
-            tp3 = round(anchor - tp3_d, dec)
-        order_type = f"{side} LIMIT • FALLBACK ({pb_src})"
-        rr_tp1 = f"1:{round(tp1_d / max(sl_dist, 1e-6), 2)}"
-        both_aligned = False
 
     notes = []
-    if is_fallback:
-        notes.append(f"LIMIT-ONLY MODE: H1 is {macro_label} (ADX {h1_adx:.0f}); showing {side} LIMIT zone at ${entry_low:,.{dec}f}–${entry_high:,.{dec}f} (display/alert only — not an A+ aligned auto-trade).")
+    if side == "WAIT":
+        reasons_w = []
+        if h1_bias == 0:
+            reasons_w.append("H1 is Neutral/Sideways")
+        if h1_adx < 22:
+            reasons_w.append(f"Weak trend momentum (ADX {h1_adx:.0f} < 22)")
+        if not reasons_w:
+            reasons_w.append("M15 trigger not aligned with H1 bias yet")
+        notes.append("WAIT MODE: " + "; ".join(reasons_w) + ".")
+        notes.append("Only high-probability aligned setups are triggered — staying out until price reaches a strong entry.")
     else:
         notes.append(f"TRIGGERED: H1 ({macro_label}) + M15 EMA9/EMA21 aligned with ADX {h1_adx:.0f}.")
         if "WAIT PULLBACK" in str(order_type):
@@ -993,6 +898,7 @@ def _build_chart_terminal_signal(
     if dxy_note:
         notes.append(f"💵 {dxy_note}.")
 
+    # Show 4 Combo Bonus Confluence Notes on Analyze Charts too
     if side in ("BUY", "SELL"):
         smt_ok, smt_lbl = _check_smt_divergence(m15_c, disp_sym, side)
         if smt_ok:
@@ -1010,18 +916,6 @@ def _build_chart_terminal_signal(
     for w in sc_warns:
         notes.append(f"⚠️ {w}.")
 
-    news_blocked, news_warn = _check_red_folder_news(window_minutes=30)
-    if news_blocked:
-        notes.append(f"⚠️ {news_warn}.")
-
-    auto_ok, auto_reason = is_aplus_trade_allowed(
-        {"ok": True, "side": side, "is_fallback": is_fallback, "auto_trade_allowed": not is_fallback},
-        float(h1_adx),
-        float(m15_rsi),
-        is_dead_rollover=bool(kz["is_dead"]),
-        has_red_news=bool(news_blocked),
-    )
-
     why_lines = [
         f"Watching pullback zone near ${pullback_zone:.{dec}f} (Support ${sup:.{dec}f} / Resistance ${res:.{dec}f}).",
         f"Live Spot ${spot:.{dec}f} • H1 ADX {h1_adx:.0f} • M15 RSI {m15_rsi:.0f} • Vol {vol_ratio:.1f}x • {kz['session']}.",
@@ -1036,9 +930,6 @@ def _build_chart_terminal_signal(
         "scanned_at": now_ict,
         "checked_line": f"Checked: {src_m15} • H1 + {tf_label.upper()} Tape",
         "both_aligned": both_aligned,
-        "is_fallback": is_fallback,
-        "auto_trade_allowed": auto_ok,
-        "auto_trade_reason": auto_reason,
         "macro_label": macro_label,
         "macro_desc": macro_desc,
         "side": side,
@@ -1133,10 +1024,10 @@ def _check_premium_discount(sw_low, sw_high, price, side):
     rng = sw_high - sw_low
     if rng <= 1e-6:
         return False, "", False
-    pos = (price - sw_low) / rng
+    pos = (price - sw_low) / rng  # 0 = low, 1 = high
     if side == "BUY":
         in_discount = pos <= 0.50
-        in_ote = 0.214 <= pos <= 0.382
+        in_ote = 0.214 <= pos <= 0.382  # retraced 61.8% - 78.6% from high
         if in_ote:
             return True, "Discount OTE (0.618-0.786)", True
         if in_discount:
@@ -1216,8 +1107,7 @@ def _check_smt_divergence(m15_c, disp_sym, side):
     if disp_sym != "XAUUSD" or not m15_c or len(m15_c) < 16:
         return False, ""
     try:
-        xag_sym, _ = _resolve_symbol_for_chart("XAGUSD")
-        xag_c, _, _ = _get_chart_candles(xag_sym, "XAGUSD", "M15")
+        xag_c, _, _ = _get_chart_candles("XAGUSD", "XAGUSD", "M15")
         if not xag_c or len(xag_c) < 16:
             return False, ""
         g_prev_lo = min(c["low"] for c in m15_c[-16:-5])
@@ -1240,12 +1130,14 @@ def _check_smt_divergence(m15_c, disp_sym, side):
 
 
 def _check_pdh_pdl(mt5_sym, disp_sym, price, side, tol=2.0):
-    """Previous Day High / Low from the last closed D1 bar."""
+    """Previous Day High (PDH) / Previous Day Low (PDL) liquidity check."""
     try:
-        d1 = mt5.copy_rates_from_pos(mt5_sym, mt5.TIMEFRAME_D1, 1, 1)
-        if d1 is None or len(d1) < 1:
+        d1_c, _, _ = _get_chart_candles(mt5_sym, disp_sym, "H1")
+        if not d1_c or len(d1_c) < 30:
             return False, ""
-        pdh, pdl = float(d1[0]["high"]), float(d1[0]["low"])
+        prev_day = d1_c[-30:-6]
+        pdh = max(c["high"] for c in prev_day)
+        pdl = min(c["low"] for c in prev_day)
         if side == "SELL" and abs(price - pdh) <= tol:
             return True, f"Near PDH Liquidity (${pdh:,.2f})"
         if side == "BUY" and abs(price - pdl) <= tol:
@@ -1282,12 +1174,11 @@ def _check_breaker_block(m15_c, side, price, atr):
     return False, ""
 
 
-def _build_chart_analyzer_limit(sym, mt5_sym=None, hourly=False):
+def _build_chart_analyzer_limit(sym):
     disp_sym = _normalize_disp_sym(sym)
-    mt5_sym = mt5_sym or disp_sym
     dec = _symbol_decimals(disp_sym)
-    m15_c, spot_m15, src_m15 = _get_chart_candles(mt5_sym, disp_sym, "M15")
-    h1_c, spot_h1, _ = _get_chart_candles(mt5_sym, disp_sym, "H1")
+    m15_c, spot_m15, src_m15 = _get_chart_candles(disp_sym, disp_sym, "M15")
+    h1_c, spot_h1, _ = _get_chart_candles(disp_sym, disp_sym, "H1")
     if not m15_c or len(m15_c) < 25:
         return {"ok": False, "error": f"Live M15 data unavailable for {disp_sym}."}
 
@@ -1305,15 +1196,13 @@ def _build_chart_analyzer_limit(sym, mt5_sym=None, hourly=False):
     sw_high = max(c["high"] for c in m15_c[-24:])
     sw_low = min(c["low"] for c in m15_c[-24:])
 
+    # Strong HTF trend required
     if h1_ema9 > h1_ema21 and h1_adx >= 18:
         side = "BUY"
         h1_lbl = "H1 Bullish"
     elif h1_ema9 < h1_ema21 and h1_adx >= 18:
         side = "SELL"
         h1_lbl = "H1 Bearish"
-    elif hourly:
-        side = "BUY" if h1_ema9 >= h1_ema21 else "SELL"
-        h1_lbl = f"H1 Weak Trend (ADX {h1_adx:.0f})"
     else:
         return {
             "ok": True,
@@ -1348,7 +1237,7 @@ def _build_chart_analyzer_limit(sym, mt5_sym=None, hourly=False):
     fvg_px, fvg_lbl = _find_fvg_and_ob(m15_c, side, spot, atr)
     dxy_bias, dxy_px = _get_dxy_bias()
     dxy_note, dxy_ok = _dxy_alignment_note(disp_sym, side, dxy_bias, dxy_px)
-    sc_warns = _check_spread_and_chop(mt5_sym, h1_adx, atr, kz["is_dead"])
+    sc_warns = _check_spread_and_chop(disp_sym, h1_adx, atr, kz["is_dead"])
 
     if dxy_ok and dxy_note:
         score += 1
@@ -1359,10 +1248,11 @@ def _build_chart_analyzer_limit(sym, mt5_sym=None, hourly=False):
     if kz["is_killzone"]:
         score += 1
         reasons.append(kz["session"])
-    if ("Bullish" if side == "BUY" else "Bearish") in kz["asia_sweep"]:
+    if kz["asia_sweep"]:
         score += 1
         reasons.append("Asia Sweep")
 
+    # --- Apply 4 New Pro Strategies ---
     mss_ok, mss_lbl = _check_mss_and_sweep(m15_c, side)
     if mss_ok:
         score += 1
@@ -1378,12 +1268,13 @@ def _build_chart_analyzer_limit(sym, mt5_sym=None, hourly=False):
         score += 1
         reasons.append(vol_lbl)
 
+    # --- 4 Combo Bonus Strategies (+1 each, non-blocking) ---
     smt_ok, smt_lbl = _check_smt_divergence(m15_c, disp_sym, side)
     if smt_ok:
         score += 1
         reasons.append(smt_lbl)
 
-    pd_liq_ok, pd_liq_lbl = _check_pdh_pdl(mt5_sym, disp_sym, spot, side)
+    pd_liq_ok, pd_liq_lbl = _check_pdh_pdl(disp_sym, disp_sym, spot, side)
     if pd_liq_ok:
         score += 1
         reasons.append(pd_liq_lbl)
@@ -1402,10 +1293,8 @@ def _build_chart_analyzer_limit(sym, mt5_sym=None, hourly=False):
     if news_blocked:
         sc_warns.append(news_warn)
 
-    if h1_adx < 18:
-        score = min(score, 5)
-
-    if kz["is_dead"] or news_blocked or (score < 6 and not hourly):
+    # Strong Limit Only Gate: require Score >= 6, not dead rollover, no Red-Folder USD News
+    if kz["is_dead"] or news_blocked or score < 6:
         why_skip = (
             news_warn if news_blocked
             else ("Dead Rollover (04:00-06:00 ICT)" if kz["is_dead"] else f"Score {score}/6 too weak (need FVG/OB, Killzone, MSS, OTE, Vol, or DXY alignment)")
@@ -1476,7 +1365,6 @@ def _build_chart_analyzer_limit(sym, mt5_sym=None, hourly=False):
         "decimals": dec,
         "side": side,
         "order_type": "A+ STRONG LIMIT",
-        "score": score,
         "price": limit_px,
         "sl": sl,
         "tp1": tp1,
@@ -1492,17 +1380,17 @@ def _build_chart_analyzer_limit(sym, mt5_sym=None, hourly=False):
     }
 
 
-# === Unified 15-Minute Limit Price Lock + Auto-Unlock on SL/TP2 ===
+# === 15-Minute Limit Price Lock ONLY + Auto-Unlock on SL/TP2 ===
+_LIMIT_PRICE_LOCK = {}  # key: (symbol, tf, side) -> {"ts": float, "data": dict}
 _LIMIT_LOCK_SECONDS = 900.0  # 15 minutes
 
 
 def _is_limit_hit_sl_or_tp(cached_data, cur_price):
-    """Unified reset check across all endpoints: unlocks on SL or TP2 hit."""
     if cur_price is None or not isinstance(cached_data, dict):
         return False
     side = str(cached_data.get("side") or "").upper()
     sl = cached_data.get("sl")
-    tp2 = cached_data.get("tp2") if cached_data.get("tp2") is not None else cached_data.get("tp1")
+    tp2 = cached_data.get("tp2")
     if sl is None or tp2 is None:
         return False
     px = float(cur_price)
@@ -1513,54 +1401,29 @@ def _is_limit_hit_sl_or_tp(cached_data, cur_price):
     return False
 
 
-_HOURLY_LIMIT = {}  # symbol -> {"hour": str, "data": dict}
+def _lock_limit_only(res, symbol, tf_label):
+    if not isinstance(res, dict) or not res.get("ok"):
+        return res
+    side = str(res.get("side") or "").upper()
+    if "LIMIT" not in side:
+        return res  # Never lock BUY/SELL or cause WAIT
 
+    key = (str(res.get("symbol") or symbol).upper(), str(tf_label).upper(), side)
+    now_t = time.time()
+    cached = _LIMIT_PRICE_LOCK.get(key)
+    if cached and (now_t - cached["ts"]) < _LIMIT_LOCK_SECONDS:
+        cur_px = None
+        try:
+            tk = mt5.symbol_info_tick(symbol)
+            if tk and tk.bid and tk.ask:
+                cur_px = (float(tk.bid) + float(tk.ask)) / 2.0
+        except Exception:
+            pass
+        if not _is_limit_hit_sl_or_tp(cached["data"], cur_px):
+            return dict(cached["data"])
 
-def _hourly_limit(disp_sym, mt5_sym):
-    """One limit per clock hour; rescans early on SL/TP2 hit or red-folder news."""
-    hour = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H")
-    c = _HOURLY_LIMIT.get(disp_sym)
-    if c and c["hour"] == hour and not _check_red_folder_news()[0]:
-        _, px, _ = _get_chart_candles(mt5_sym, disp_sym, "M1")
-        if not _is_limit_hit_sl_or_tp(c["data"], px):
-            return c["data"]
-    r = _build_chart_analyzer_limit(disp_sym, mt5_sym, hourly=True)
-    if r.get("ok") and r.get("side") in ("BUY", "SELL"):
-        _HOURLY_LIMIT[disp_sym] = {"hour": hour, "data": r}
-    return r
-
-
-def _as_ksnr_limit(r, mode, strategy):
-    """Map the limit analyzer result to the /api/ksnr_signal JSON fields."""
-    if not r.get("ok"):
-        return r
-    is_limit = r["side"] in ("BUY", "SELL")
-    entry, sl = r.get("price"), r.get("sl")
-    now_ict = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7)))
-    return {
-        "ok": True,
-        "symbol": r["symbol"],
-        "timeframe": "M15",
-        "mode": mode,
-        "strategy": strategy,
-        "strategy_label": "Limit Only",
-        "score": r.get("score", 0),
-        "strength": (
-            ("A+ LIMIT ZONE" if r.get("score", 0) >= 6 else "WEAK LIMIT (HIGH RISK)")
-            if is_limit else "NO SETUP"
-        ),
-        "side": f"{r['side']} LIMIT" if is_limit else "WAIT",
-        "order_type": f"PENDING {r['side']} LIMIT" if is_limit else "WAIT",
-        "entry": entry,
-        "sl": sl,
-        "tp1": r.get("tp1"),
-        "tp2": r.get("tp2"),
-        "risk_pts": round(abs(entry - sl), r["decimals"]) if is_limit else 0.0,
-        "rr": "1:1.1 / 1:1.5" if is_limit else "—",
-        "why": r["note"] if not is_limit or r.get("score", 0) >= 6
-        else "WEAK setup (hourly signal, below A+ filter). " + r["note"].replace("🔥 A+ STRONG ", ""),
-        "scanned_at": now_ict.strftime("%H:%M:%S ICT"),
-    }
+    _LIMIT_PRICE_LOCK[key] = {"ts": now_t, "data": dict(res)}
+    return res
 
 
 def create_ksnr_blueprint(state, lock, broker_symbols=None):
@@ -1571,41 +1434,48 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         tf = (request.args.get("tf") or "M5").strip().upper()
         mode = (request.args.get("mode") or "scalping").strip().lower()
         strategy = (request.args.get("strategy") or "instant").strip().lower()
+        strong_only = (request.args.get("strong_only", "1").strip() != "0")
         if mode not in ("scalping", "swing"):
             mode = "scalping"
         if strategy not in ("instant", "tight_sl", "mtf", "vip_pro"):
             strategy = "instant"
-        with lock:
-            disp = _normalize_disp_sym(state.get("symbol"))
         sym = _resolve_mt5_symbol(state, lock, broker_symbols)
-        res = _as_ksnr_limit(_hourly_limit(disp, sym), mode, strategy)
-        tf = "M15"
+        res = _compute_ksnr(sym, tf_label=tf, mode=mode, strategy=strategy, strong_only=strong_only)
+        res = _lock_limit_only(res, sym, tf)
         return jsonify(_apply_pro_ksnr_guard(res, sym, tf))
 
-    def _lock_analyze_charts_limit(res, disp_sym, tf_label):
-        """Persistent lock for /api/analyze_charts_pro Limit Zone (900s), unified unlock on SL or TP2 hit."""
+    _ac_pro_limit_lock = {}  # key: (symbol, tf) -> {"ts": float, "data": dict}
+
+    def _lock_analyze_charts_limit(res, mt5_sym, disp_sym, tf_label):
+        """Lock /api/analyze_charts_pro Limit Zone (Entry/SL/TP) for 900s (15m), auto-unlock on SL or TP1 hit."""
         if not isinstance(res, dict) or not res.get("ok"):
             return res
-        key = f"ac_{str(disp_sym).upper()}_{str(tf_label).upper()}"
+        key = (str(disp_sym).upper(), str(tf_label).upper())
         now_t = time.time()
+        cached = _ac_pro_limit_lock.get(key)
         spot_now = res.get("spot")
 
-        with _PERSIST_LOCK:
-            store = _load_persist_locks()
-            cached = store.get(key)
-            if cached and (now_t - float(cached.get("ts", 0))) < _LIMIT_LOCK_SECONDS:
-                c_data = cached.get("data") or {}
-                if not _is_limit_hit_sl_or_tp(c_data, spot_now):
-                    locked_out = dict(c_data)
-                    if spot_now is not None:
-                        locked_out["spot"] = spot_now
-                    return locked_out
-                store.pop(key, None)
-                _save_persist_locks(store)
+        if cached and (now_t - cached["ts"]) < _LIMIT_LOCK_SECONDS:
+            c_data = cached["data"]
+            c_side = str(c_data.get("side") or "").upper()
+            c_sl = c_data.get("sl")
+            c_tp1 = c_data.get("tp1")
+            invalidated = False
+            if spot_now is not None and c_sl is not None and c_tp1 is not None:
+                px = float(spot_now)
+                if c_side == "BUY" and (px <= float(c_sl) or px >= float(c_tp1)):
+                    invalidated = True
+                elif c_side == "SELL" and (px >= float(c_sl) or px <= float(c_tp1)):
+                    invalidated = True
+            if not invalidated:
+                locked_out = dict(c_data)
+                if spot_now is not None:
+                    locked_out["spot"] = spot_now
+                return locked_out
+            _ac_pro_limit_lock.pop(key, None)
 
-            if str(res.get("side") or "").upper() in ("BUY", "SELL") and res.get("entry_low") is not None and res.get("sl") is not None:
-                store[key] = {"ts": now_t, "data": dict(res)}
-                _save_persist_locks(store)
+        if str(res.get("side") or "").upper() in ("BUY", "SELL") and res.get("entry_low") is not None and res.get("sl") is not None:
+            _ac_pro_limit_lock[key] = {"ts": now_t, "data": dict(res)}
         return res
 
     @bp.route("/api/analyze_charts_pro", methods=["GET", "POST"])
@@ -1626,38 +1496,28 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
             mt5_sym, disp_sym, tf_label=tf, has_screenshot=has_ss, chart_label=chart_label,
             image_b64=image_b64, image_mime=image_mime, ai_model=ai_model, use_ai=use_ai
         )
-        res = _lock_analyze_charts_limit(res, disp_sym, tf)
+        res = _lock_analyze_charts_limit(res, mt5_sym, disp_sym, tf)
         return jsonify(_apply_pro_ksnr_guard(res, mt5_sym, tf))
 
     _sig_4ai_cache = {}
+    _ca_pro_cache = {}
 
     @bp.route("/api/chart_analyzer_pro")
     def api_chart_analyzer_pro():
         sym = _normalize_disp_sym(request.args.get("symbol") or "XAUUSD")
-        key = f"ca_{sym}"
         now_t = time.time()
-        with _PERSIST_LOCK:
-            store = _load_persist_locks()
-            cached = store.get(key)
-            if cached and (now_t - float(cached.get("ts", 0))) < _LIMIT_LOCK_SECONDS:
-                cur_px = None
-                try:
-                    mt5_sym, _ = _resolve_symbol_for_chart(sym, state, lock, broker_symbols)
-                    _, cur_px, _ = _get_chart_candles(mt5_sym, sym, "M1")
-                except Exception:
-                    pass
-                if not _is_limit_hit_sl_or_tp(cached.get("data"), cur_px):
-                    return jsonify(cached["data"])
-                store.pop(key, None)
-                _save_persist_locks(store)
-
-        mt5_sym, _ = _resolve_symbol_for_chart(sym, state, lock, broker_symbols)
-        res = _build_chart_analyzer_limit(sym, mt5_sym)
+        cached = _ca_pro_cache.get(sym)
+        if cached and (now_t - cached.get("_ts", 0)) < 900.0:  # 15 minutes Limit lock
+            cur_px = None
+            try:
+                _, cur_px, _ = _get_chart_candles(sym, sym, "M1")
+            except Exception:
+                pass
+            if not _is_limit_hit_sl_or_tp(cached["data"], cur_px):
+                return jsonify(cached["data"])
+        res = _build_chart_analyzer_limit(sym)
         if res.get("ok"):
-            with _PERSIST_LOCK:
-                store = _load_persist_locks()
-                store[key] = {"ts": now_t, "data": res}
-                _save_persist_locks(store)
+            _ca_pro_cache[sym] = {"_ts": now_t, "data": res}
         return jsonify(res)
 
     @bp.route("/api/signal_4ai_check")
