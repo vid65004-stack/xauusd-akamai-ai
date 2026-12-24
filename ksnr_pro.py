@@ -9,6 +9,7 @@ Additive K-SNR Auto Signal Blueprint (/api/ksnr_signal) for AKAMAI AI SIGNAL.
 - Strong Limit Only filter (Score >= 6, H1 ADX >= 18, no dead rollover) in /api/chart_analyzer_pro.
 - 4 Combo Bonus Strategies (+1 each, non-blocking): SMT Divergence (XAGUSD), PDH/PDL, Round Numbers, Breaker Block.
 - Persistent Lock (15m / 900s) saved to JSON + Unified Auto-Unlock on SL/TP2 hit.
+- A+ Auto-Trade Gate (is_aplus_trade_allowed) checking fallback flag, ADX >= 20, RSI anti-chase, rollover, and red-folder news.
 - Cooldown (300s), $3.00 gap, Same-Candle, and Guard filters REMOVED.
 """
 import datetime
@@ -778,6 +779,42 @@ def _check_spread_and_chop(sym, h1_adx, atr, is_dead):
     return warns
 
 
+def is_aplus_trade_allowed(
+    signal: dict,
+    h1_adx: float,
+    m15_rsi: float,
+    is_dead_rollover: bool = False,
+    has_red_news: bool = False,
+):
+    """Return (allowed, reason) so auto-trader only executes high-confluence setups."""
+    if not isinstance(signal, dict) or not signal.get("ok"):
+        return False, "Invalid signal payload"
+
+    if signal.get("is_fallback") is True or signal.get("auto_trade_allowed") is False:
+        return False, "Fallback display signal (not allowed for auto-trade)"
+
+    side = str(signal.get("side") or "").upper()
+    if side not in ("BUY", "SELL", "BUY LIMIT", "SELL LIMIT"):
+        return False, f"Unsupported side: {side}"
+
+    if is_dead_rollover:
+        return False, "Dead rollover window (04:00-06:00 ICT)"
+
+    if has_red_news:
+        return False, "High-impact USD red-folder news buffer"
+
+    if h1_adx < 20.0:
+        return False, f"H1 ADX too weak ({h1_adx:.1f} < 20.0)"
+
+    if "BUY" in side and m15_rsi > 72.0:
+        return False, f"M15 RSI overbought ({m15_rsi:.1f} > 72)"
+
+    if "SELL" in side and m15_rsi < 28.0:
+        return False, f"M15 RSI oversold ({m15_rsi:.1f} < 28)"
+
+    return True, "A+ setup approved"
+
+
 def _build_chart_terminal_signal(
     mt5_sym, disp_sym, tf_label="M15", has_screenshot=False, chart_label="",
     image_b64="", image_mime="image/png", ai_model="consensus-5", use_ai=True
@@ -973,6 +1010,18 @@ def _build_chart_terminal_signal(
     for w in sc_warns:
         notes.append(f"⚠️ {w}.")
 
+    news_blocked, news_warn = _check_red_folder_news(window_minutes=30)
+    if news_blocked:
+        notes.append(f"⚠️ {news_warn}.")
+
+    auto_ok, auto_reason = is_aplus_trade_allowed(
+        {"ok": True, "side": side, "is_fallback": is_fallback, "auto_trade_allowed": not is_fallback},
+        float(h1_adx),
+        float(m15_rsi),
+        is_dead_rollover=bool(kz["is_dead"]),
+        has_red_news=bool(news_blocked),
+    )
+
     why_lines = [
         f"Watching pullback zone near ${pullback_zone:.{dec}f} (Support ${sup:.{dec}f} / Resistance ${res:.{dec}f}).",
         f"Live Spot ${spot:.{dec}f} • H1 ADX {h1_adx:.0f} • M15 RSI {m15_rsi:.0f} • Vol {vol_ratio:.1f}x • {kz['session']}.",
@@ -988,7 +1037,8 @@ def _build_chart_terminal_signal(
         "checked_line": f"Checked: {src_m15} • H1 + {tf_label.upper()} Tape",
         "both_aligned": both_aligned,
         "is_fallback": is_fallback,
-        "auto_trade_allowed": (not is_fallback) and (not kz["is_dead"]),
+        "auto_trade_allowed": auto_ok,
+        "auto_trade_reason": auto_reason,
         "macro_label": macro_label,
         "macro_desc": macro_desc,
         "side": side,
