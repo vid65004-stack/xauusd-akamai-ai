@@ -10,6 +10,7 @@ Additive K-SNR Auto Signal Blueprint (/api/ksnr_signal) for AKAMAI AI SIGNAL.
 - 4 Combo Bonus Strategies (+1 each, non-blocking): SMT Divergence (XAGUSD), PDH/PDL, Round Numbers, Breaker Block.
 - Lock (15m / 900s) applies to Limit prices + Auto-Unlock on SL/TP hit.
 - Cooldown (300s), $3.00 gap, Same-Candle, and Guard filters REMOVED.
+- Additive SMC + ICT + Price Action confluence (BOS/CHOCH, Fresh OB, Unfilled FVG, Sweep, Fib 50% Discount/Premium).
 """
 import datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -922,7 +923,7 @@ def _build_chart_terminal_signal(
         f"Live Spot ${spot:.{dec}f} • H1 ADX {h1_adx:.0f} • M15 RSI {m15_rsi:.0f} • Vol {vol_ratio:.1f}x • {kz['session']}.",
     ]
 
-    return {
+    out = {
         "ok": True,
         "symbol": disp_sym,
         "decimals": dec,
@@ -945,6 +946,7 @@ def _build_chart_terminal_signal(
         "notes": notes,
         "why_lines": why_lines,
     }
+    return apply_smc_ict_to_signal(out, m15_c, symbol=disp_sym, digits=dec)
 
 
 def _resolve_mt5_symbol(state, lock, broker_symbols=None):
@@ -1360,7 +1362,7 @@ def _build_chart_analyzer_limit(sym):
     cancel_rule = f"Wrong if price reaches stop {fmt(sl)} • cancelled if price reaches TP2 {fmt(tp2)} before entry fills."
     extra_warns = [w for w in ([cancel_rule] + sc_warns + ([dxy_note] if dxy_note and not dxy_ok else [])) if w]
     macro_warn = " | ".join(extra_warns)
-    return {
+    out = {
         "ok": True,
         "symbol": disp_sym,
         "decimals": dec,
@@ -1379,6 +1381,7 @@ def _build_chart_analyzer_limit(sym):
         "macro_warning": macro_warn,
         "source": src_m15,
     }
+    return apply_smc_ict_to_signal(out, m15_c, symbol=disp_sym, digits=dec)
 
 
 # === 15-Minute Limit Price Lock ONLY + Auto-Unlock on SL/TP2 ===
@@ -1567,7 +1570,7 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         _sig_4ai_cache[sig_key] = out
         return jsonify(out)
 
-    # === ADD-ONLY HOOK: Normalize XAUUSD R:R + Spot/Vol/RSI guard without touching legacy route bodies ===
+    # === ADD-ONLY HOOK: Normalize XAUUSD R:R + SMC/ICT + Spot/Vol/RSI guard without touching legacy route bodies ===
     @bp.after_request
     def _ksnr_after_request_rr_guard(response):
         try:
@@ -1582,6 +1585,12 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
             profile = "limit" if path.endswith("/api/chart_analyzer_pro") else "terminal"
             fixed = normalize_xau_signal_rr(payload, profile=profile)
             fixed = apply_ksnr_spot_and_vol_rsi_guard(fixed)
+            if isinstance(fixed, dict) and fixed.get("ok") and "smc_ict" not in fixed:
+                sym_disp = _normalize_disp_sym(fixed.get("symbol") or request.args.get("symbol") or "XAUUSD")
+                tf_req = (request.args.get("tf") or fixed.get("timeframe") or "M15").upper()
+                candles, _, _ = _get_chart_candles(sym_disp, sym_disp, tf_req)
+                if candles:
+                    fixed = apply_smc_ict_to_signal(fixed, candles, symbol=sym_disp, digits=int(fixed.get("decimals") or 2))
             if fixed is not payload:
                 response.set_data(json.dumps(fixed))
         except Exception:
@@ -1589,6 +1598,148 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         return response
 
     return bp
+
+
+# === ADD-ONLY SMC + ICT + PRICE ACTION CONFLUENCE ENGINE ===
+def _swings(highs, lows, window=2):
+    swing_highs, swing_lows = [], []
+    n = min(len(highs), len(lows))
+    if n < (window * 2 + 1):
+        return {"highs": swing_highs, "lows": swing_lows}
+    for i in range(window, n - window):
+        h, l = float(highs[i]), float(lows[i])
+        if all(h >= float(highs[j]) for j in range(i - window, i + window + 1)):
+            swing_highs.append((i, h))
+        if all(l <= float(lows[j]) for j in range(i - window, i + window + 1)):
+            swing_lows.append((i, l))
+    return {"highs": swing_highs, "lows": swing_lows}
+
+
+def detect_smc_ict_confluence(candles, entry_price=None, side_hint=None, digits=2):
+    """Evaluate BOS/CHOCH, Fresh OB, Unfilled FVG, Liquidity Sweep, and Fib 50% Premium/Discount."""
+    if not candles or len(candles) < 12:
+        return {
+            "score": 0,
+            "bias": "NEUTRAL",
+            "structure": "INSUFFICIENT_DATA",
+            "fresh_ob": None,
+            "fvg": None,
+            "liquidity_sweep": False,
+            "sweep_side": None,
+            "eq_50": None,
+            "zone_tag": "UNKNOWN",
+            "limit_suggestion": None,
+        }
+
+    opens = [float(c["open"]) for c in candles]
+    highs = [float(c["high"]) for c in candles]
+    lows = [float(c["low"]) for c in candles]
+    closes = [float(c["close"]) for c in candles]
+
+    sw = _swings(highs, lows, window=2)
+    last_close, last_high, last_low = closes[-1], highs[-1], lows[-1]
+
+    structure, bias = "RANGE", "NEUTRAL"
+    if len(sw["highs"]) >= 2 and len(sw["lows"]) >= 2:
+        prev_sh, curr_sh = sw["highs"][-2][1], sw["highs"][-1][1]
+        prev_sl, curr_sl = sw["lows"][-2][1], sw["lows"][-1][1]
+        if last_close > curr_sh and curr_sl >= prev_sl:
+            structure, bias = "BOS_BULL", "BULLISH"
+        elif last_close < curr_sl and curr_sh <= prev_sh:
+            structure, bias = "BOS_BEAR", "BEARISH"
+        elif curr_sh < prev_sh and last_close > curr_sh:
+            structure, bias = "CHOCH_BULL", "BULLISH"
+        elif curr_sl > prev_sl and last_close < curr_sl:
+            structure, bias = "CHOCH_BEAR", "BEARISH"
+
+    fresh_ob = None
+    for i in range(len(candles) - 3, 1, -1):
+        move_up = (closes[i + 1] - opens[i + 1]) > 0 and (highs[i + 1] > highs[i])
+        move_down = (closes[i + 1] - opens[i + 1]) < 0 and (lows[i + 1] < lows[i])
+        if closes[i] < opens[i] and move_up:
+            ob_low, ob_high = lows[i], highs[i]
+            if not any(lows[j] <= ob_high and highs[j] >= ob_low for j in range(i + 2, len(candles))):
+                fresh_ob = {"type": "BULLISH_OB", "low": round(ob_low, digits), "high": round(ob_high, digits), "index": i}
+                break
+        if closes[i] > opens[i] and move_down:
+            ob_low, ob_high = lows[i], highs[i]
+            if not any(lows[j] <= ob_high and highs[j] >= ob_low for j in range(i + 2, len(candles))):
+                fresh_ob = {"type": "BEARISH_OB", "low": round(ob_low, digits), "high": round(ob_high, digits), "index": i}
+                break
+
+    fvg = None
+    for i in range(len(candles) - 2, 0, -1):
+        if highs[i - 1] < lows[i + 1]:
+            gap_low, gap_high = highs[i - 1], lows[i + 1]
+            if not any(lows[j] <= gap_low for j in range(i + 2, len(candles))):
+                fvg = {"type": "BULLISH_FVG", "low": round(gap_low, digits), "high": round(gap_high, digits), "index": i}
+                break
+        if lows[i - 1] > highs[i + 1]:
+            gap_low, gap_high = highs[i + 1], lows[i - 1]
+            if not any(highs[j] >= gap_high for j in range(i + 2, len(candles))):
+                fvg = {"type": "BEARISH_FVG", "low": round(gap_low, digits), "high": round(gap_high, digits), "index": i}
+                break
+
+    liquidity_sweep, sweep_side = False, None
+    if sw["lows"] and last_low < sw["lows"][-1][1] and min(opens[-1], closes[-1]) > sw["lows"][-1][1]:
+        liquidity_sweep, sweep_side = True, "BUY_SWEEP"
+    elif sw["highs"] and last_high > sw["highs"][-1][1] and max(opens[-1], closes[-1]) < sw["highs"][-1][1]:
+        liquidity_sweep, sweep_side = True, "SELL_SWEEP"
+
+    range_low = min(lows[-30:]) if len(lows) >= 30 else min(lows)
+    range_high = max(highs[-30:]) if len(highs) >= 30 else max(highs)
+    eq_50 = (range_low + range_high) / 2.0
+    ref_px = float(entry_price) if (entry_price is not None and float(entry_price) > 0) else last_close
+    zone_tag = "DISCOUNT" if ref_px < eq_50 else ("PREMIUM" if ref_px > eq_50 else "EQUILIBRIUM")
+
+    target_side = str(side_hint or "").upper() or ("BUY" if bias == "BULLISH" else "SELL" if bias == "BEARISH" else "")
+    score = 0
+    if structure != "RANGE":
+        score += 1
+    if fresh_ob and ((target_side == "BUY" and fresh_ob["type"] == "BULLISH_OB") or (target_side == "SELL" and fresh_ob["type"] == "BEARISH_OB") or not target_side):
+        score += 1
+    if fvg and ((target_side == "BUY" and fvg["type"] == "BULLISH_FVG") or (target_side == "SELL" and fvg["type"] == "BEARISH_FVG") or not target_side):
+        score += 1
+    if liquidity_sweep:
+        score += 1
+    if (target_side == "BUY" and zone_tag == "DISCOUNT") or (target_side == "SELL" and zone_tag == "PREMIUM"):
+        score += 1
+
+    limit_suggestion = None
+    if fresh_ob and target_side in ("BUY", "SELL"):
+        ob_mid = (float(fresh_ob["low"]) + float(fresh_ob["high"])) / 2.0
+        if target_side == "BUY" and zone_tag == "DISCOUNT":
+            limit_suggestion = {"order_type": "BUY_LIMIT", "entry": round(ob_mid, digits), "sl": round(float(fresh_ob["low"]), digits), "eq_50": round(eq_50, digits)}
+        elif target_side == "SELL" and zone_tag == "PREMIUM":
+            limit_suggestion = {"order_type": "SELL_LIMIT", "entry": round(ob_mid, digits), "sl": round(float(fresh_ob["high"]), digits), "eq_50": round(eq_50, digits)}
+
+    return {
+        "score": score,
+        "bias": bias,
+        "structure": structure,
+        "fresh_ob": fresh_ob,
+        "fvg": fvg,
+        "liquidity_sweep": liquidity_sweep,
+        "sweep_side": sweep_side,
+        "eq_50": round(eq_50, digits),
+        "zone_tag": zone_tag,
+        "limit_suggestion": limit_suggestion,
+    }
+
+
+def apply_smc_ict_to_signal(signal_dict, candles, symbol="XAUUSD", digits=2):
+    out = dict(signal_dict or {})
+    side = str(out.get("side") or "").upper()
+    ref_px = out.get("entry") if out.get("entry") is not None else (out.get("price") if out.get("price") is not None else out.get("spot"))
+    smc = detect_smc_ict_confluence(candles, entry_price=ref_px, side_hint=side, digits=digits)
+    out["smc_ict"] = smc
+    out["confluence_score"] = smc["score"]
+    notes = out.get("notes")
+    if isinstance(notes, list):
+        tag = f"🧭 SMC/ICT {smc['score']}/5 ({smc['structure']}, {smc['zone_tag']}, sweep={smc['liquidity_sweep']})"
+        if tag not in notes:
+            out["notes"] = list(notes) + [tag]
+    return out
 
 
 # === Cooldown / $3.00 Gap / Same-Candle / HTF Guard REMOVED (Pass-through) ===
