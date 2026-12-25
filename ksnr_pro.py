@@ -10,7 +10,7 @@ Additive K-SNR Auto Signal Blueprint (/api/ksnr_signal) for AKAMAI AI SIGNAL.
 - 4 Combo Bonus Strategies (+1 each, non-blocking): SMT Divergence (XAGUSD), PDH/PDL, Round Numbers, Breaker Block.
 - Lock (15m / 900s) applies to Limit prices + Auto-Unlock on SL/TP hit.
 - Cooldown (300s), $3.00 gap, Same-Candle, and Guard filters REMOVED.
-- Additive SMC + ICT + QM + H4 Trend / H1 Structure + Risk Management metadata.
+- Additive SMC + ICT + QM + H4 Trend / H1 Structure + Risk Management + V3.0 ULTRA Spec metadata.
 """
 import datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -1549,7 +1549,7 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         _sig_4ai_cache[sig_key] = out
         return jsonify(out)
 
-    # === ADD-ONLY HOOK: Normalize XAUUSD R:R + SMC/ICT + QM + H4/H1 + Risk Mgmt + Spot/Vol/RSI guard ===
+    # === ADD-ONLY HOOK: Normalize XAUUSD R:R + SMC/ICT + QM + H4/H1 + Risk Mgmt + V3.0 ULTRA + Spot/Vol/RSI guard ===
     @bp.after_request
     def _ksnr_after_request_rr_guard(response):
         try:
@@ -1564,6 +1564,7 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
             profile = "limit" if path.endswith("/api/chart_analyzer_pro") else "terminal"
             fixed = normalize_xau_signal_rr(payload, profile=profile)
             fixed = apply_ksnr_spot_and_vol_rsi_guard(fixed)
+            candles = None
             if isinstance(fixed, dict) and fixed.get("ok"):
                 sym_disp = _normalize_disp_sym(fixed.get("symbol") or request.args.get("symbol") or "XAUUSD")
                 tf_req = (request.args.get("tf") or fixed.get("timeframe") or "M15").upper()
@@ -1577,8 +1578,10 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
                     fixed = apply_h4_h1_context(fixed, mt5_sym, disp_sym)
                 if "risk_management" not in fixed:
                     fixed = apply_risk_management_rules(fixed)
+                if "v3_ultra_spec" not in fixed:
+                    fixed = apply_v3_ultra_spec_metadata(fixed, candles=candles)
             if fixed is not payload:
-                response.set_data(json.dumps(fixed))
+                response.set_data(json.dumps(fixed, ensure_ascii=False))
         except Exception:
             pass
         return response
@@ -1949,6 +1952,157 @@ def apply_risk_management_rules(payload, risk_min_pct=0.5, risk_max_pct=1.0):
         if tag_note not in notes:
             out["notes"] = list(notes) + [tag_note]
 
+    return out
+
+
+# === ADD-ONLY PATCH: V3.0 ULTRA AI Intelligence & Trading Analysis Spec Metadata ===
+def _detect_market_regime(candles, h1_context=None, smc_ict=None):
+    h1_ctx = h1_context if isinstance(h1_context, dict) else {}
+    smc = smc_ict if isinstance(smc_ict, dict) else {}
+    adx4 = h1_ctx.get("h4_adx")
+    struct = str(smc.get("structure") or h1_ctx.get("h1_structure") or "RANGE").upper()
+
+    if not candles or len(candles) < 15:
+        return {"regime": "UNKNOWN", "volatility": "NORMAL", "reason": "Insufficient candle data"}
+
+    highs = [float(c["high"]) for c in candles[-20:]]
+    lows = [float(c["low"]) for c in candles[-20:]]
+    closes = [float(c["close"]) for c in candles[-20:]]
+    rng_pct = (max(highs) - min(lows)) / max(closes[-1], 1e-6) * 100.0
+    volatility = "VOLATILE" if rng_pct >= 2.5 else ("LOW" if rng_pct < 0.6 else "NORMAL")
+
+    if isinstance(adx4, (int, float)) and adx4 >= 25.0 and "BOS" in struct:
+        regime = "TRENDING"
+    elif "CHOCH" in struct or volatility == "VOLATILE":
+        regime = "VOLATILE"
+    elif struct == "RANGE" or (isinstance(adx4, (int, float)) and adx4 < 18.0):
+        regime = "SIDEWAYS"
+    else:
+        regime = "RANGING"
+
+    return {
+        "regime": regime,
+        "volatility": volatility,
+        "range_pct_20": round(rng_pct, 2),
+        "structure_ref": struct,
+    }
+
+
+def _compute_ai_confidence_score(payload):
+    side = str(payload.get("side") or "WAIT").upper()
+    smc = payload.get("smc_ict") if isinstance(payload.get("smc_ict"), dict) else {}
+    mtf = payload.get("mtf_context") if isinstance(payload.get("mtf_context"), dict) else {}
+    qm = payload.get("qm_context") if isinstance(payload.get("qm_context"), dict) else {}
+    risk = payload.get("risk_management") if isinstance(payload.get("risk_management"), dict) else {}
+
+    score = 35
+    notes = payload.get("notes") if isinstance(payload.get("notes"), list) else []
+    joined_notes = " ".join(str(x) for x in notes)
+
+    agree_ratio = 0.5
+    m = re.search(r"(\d+)\s*/\s*(\d+)\s*Agree", joined_notes, re.IGNORECASE)
+    if m:
+        num, den = int(m.group(1)), max(1, int(m.group(2)))
+        agree_ratio = max(0.0, min(1.0, num / den))
+        score += int(round(agree_ratio * 25))
+
+    smc_score = int(smc.get("score") or 0)
+    score += min(20, smc_score * 4)
+
+    if mtf.get("aligned_with_side") is True:
+        score += 12
+    elif mtf.get("aligned_with_side") is False:
+        score -= 8
+
+    if qm.get("detected") and qm.get("aligned_with_side"):
+        score += 8
+
+    if risk.get("wait_confirmation") is True:
+        score -= 10
+
+    confidence = max(0, min(100, score))
+    if side == "WAIT":
+        quality = "NO_SETUP"
+    elif confidence >= 78:
+        quality = "A_PLUS"
+    elif confidence >= 60:
+        quality = "MODERATE"
+    else:
+        quality = "CAUTION"
+
+    return {
+        "confidence_0_100": confidence,
+        "agreement_ratio": round(agree_ratio, 2),
+        "signal_quality": quality,
+    }
+
+
+def apply_v3_ultra_spec_metadata(payload, candles=None):
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return payload
+
+    out = dict(payload)
+    dec = int(out.get("decimals") or 2)
+    side = str(out.get("side") or "WAIT").upper()
+    mtf = out.get("mtf_context") if isinstance(out.get("mtf_context"), dict) else {}
+    smc = out.get("smc_ict") if isinstance(out.get("smc_ict"), dict) else {}
+
+    ai_conf = _compute_ai_confidence_score(out)
+    regime_info = _detect_market_regime(candles, h1_context=mtf, smc_ict=smc)
+
+    mtf_matrix = {
+        "H4": mtf.get("h4_trend") or "UNKNOWN",
+        "H1": mtf.get("h1_bias") or "NEUTRAL",
+        "M30": "UNKNOWN",
+        "M15": "BULLISH" if "BUY" in side else ("BEARISH" if "SELL" in side else "NEUTRAL"),
+        "M5": "UNKNOWN",
+        "M1": "UNKNOWN",
+    }
+
+    entry_ref = out.get("entry")
+    if entry_ref is None:
+        entry_ref = out.get("price") if out.get("price") is not None else out.get("spot")
+
+    smart_limit_plan = {
+        "side": side,
+        "order_type": out.get("order_type"),
+        "entry_zone": {
+            "low": out.get("entry_low"),
+            "high": out.get("entry_high"),
+            "anchor": entry_ref,
+        },
+        "sl": out.get("sl"),
+        "tp1": out.get("tp1"),
+        "tp2": out.get("tp2"),
+        "tp3": out.get("tp3"),
+        "rr_tp1": out.get("rr_tp1") or out.get("rr"),
+        "decimals": dec,
+    }
+
+    out["v3_ultra_spec"] = {
+        "version": "V3.0 ULTRA",
+        "ai_intelligence": {
+            "consensus_engine": {
+                "enabled": True,
+                "summary_side": side,
+                "agreement_ratio": ai_conf["agreement_ratio"],
+            },
+            "confidence_score": ai_conf,
+            "market_regime": regime_info,
+        },
+        "trading_analysis": {
+            "ict_smc_pro": {
+                "structure": smc.get("structure"),
+                "fresh_ob": smc.get("fresh_ob"),
+                "fvg": smc.get("fvg"),
+                "liquidity_sweep": smc.get("liquidity_sweep"),
+                "zone_tag": smc.get("zone_tag"),
+                "score": smc.get("score"),
+            },
+            "multi_timeframe": mtf_matrix,
+            "smart_limit_order_finder": smart_limit_plan,
+        },
+    }
     return out
 
 
