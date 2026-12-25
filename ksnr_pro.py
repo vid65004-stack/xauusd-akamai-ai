@@ -15,12 +15,15 @@ Additive K-SNR Auto Signal Blueprint (/api/ksnr_signal) for AKAMAI AI SIGNAL.
 import datetime
 from concurrent.futures import ThreadPoolExecutor
 import json
+import logging
 import os
 import re
 import time
 import urllib.request
 import MetaTrader5 as mt5
 from flask import Blueprint, jsonify, request
+
+logger = logging.getLogger(__name__)
 
 TF_MAP = {
     "M1": mt5.TIMEFRAME_M1,
@@ -1573,17 +1576,22 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
                     fixed = apply_smc_ict_to_signal(fixed, candles, symbol=sym_disp, digits=int(fixed.get("decimals") or 2))
                 if candles and "qm_context" not in fixed:
                     fixed = apply_qm_to_signal(fixed, candles, digits=int(fixed.get("decimals") or 2))
+                mt5_sym, disp_sym = _resolve_symbol_for_chart(sym_disp, state, lock, broker_symbols)
                 if "mtf_context" not in fixed:
-                    mt5_sym, disp_sym = _resolve_symbol_for_chart(sym_disp, state, lock, broker_symbols)
                     fixed = apply_h4_h1_context(fixed, mt5_sym, disp_sym)
                 if "risk_management" not in fixed:
                     fixed = apply_risk_management_rules(fixed)
+                if "_mtf_matrix_live" not in fixed:
+                    fixed["_mtf_matrix_live"] = _compute_mtf_matrix(
+                        mt5_sym, disp_sym, side=fixed.get("side"), h1_context=fixed.get("mtf_context")
+                    )
                 if "v3_ultra_spec" not in fixed:
                     fixed = apply_v3_ultra_spec_metadata(fixed, candles=candles)
+                fixed.pop("_mtf_matrix_live", None)
             if fixed is not payload:
                 response.set_data(json.dumps(fixed, ensure_ascii=False))
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("ksnr after_request guard skipped: %s", exc)
         return response
 
     return bp
@@ -1956,6 +1964,52 @@ def apply_risk_management_rules(payload, risk_min_pct=0.5, risk_max_pct=1.0):
 
 
 # === ADD-ONLY PATCH: V3.0 ULTRA AI Intelligence & Trading Analysis Spec Metadata ===
+_MTF_MATRIX_CACHE = {}
+_MTF_MATRIX_TTL = 30.0
+
+
+def _compute_mtf_matrix(mt5_sym, disp_sym, side="WAIT", h1_context=None):
+    side_u = str(side or "WAIT").upper()
+    cache_key = (str(mt5_sym or disp_sym).upper(), str(disp_sym).upper())
+    now_t = time.time()
+    cached = _MTF_MATRIX_CACHE.get(cache_key)
+    if cached and (now_t - cached["ts"]) < _MTF_MATRIX_TTL:
+        matrix = dict(cached["matrix"])
+    else:
+        matrix = {}
+        h1_ctx = h1_context if isinstance(h1_context, dict) else {}
+        for tf_label in ("H4", "H1", "M30", "M15", "M5", "M1"):
+            if tf_label == "H4" and h1_ctx.get("h4_trend") in ("BULLISH", "BEARISH", "RANGE"):
+                t_val = h1_ctx["h4_trend"]
+                matrix[tf_label] = "NEUTRAL" if t_val == "RANGE" else t_val
+                continue
+            if tf_label == "H1" and h1_ctx.get("h1_bias") in ("BULLISH", "BEARISH", "NEUTRAL"):
+                matrix[tf_label] = h1_ctx["h1_bias"]
+                continue
+            candles, _, _ = _get_chart_candles(mt5_sym, disp_sym, tf_label)
+            if not candles or len(candles) < 22:
+                matrix[tf_label] = "UNKNOWN"
+                continue
+            closes = [float(c["close"]) for c in candles]
+            e9 = _ema_series(closes, 9)[-1]
+            e21 = _ema_series(closes, 21)[-1]
+            adx = _calc_adx_simple(candles, 14)
+            spread_ratio = abs(e9 - e21) / max(closes[-1], 1e-6)
+            if adx < 15.0 and spread_ratio < 0.0005:
+                matrix[tf_label] = "NEUTRAL"
+            elif e9 > e21 and closes[-1] >= e21:
+                matrix[tf_label] = "BULLISH"
+            elif e9 < e21 and closes[-1] <= e21:
+                matrix[tf_label] = "BEARISH"
+            else:
+                matrix[tf_label] = "NEUTRAL"
+        _MTF_MATRIX_CACHE[cache_key] = {"ts": now_t, "matrix": dict(matrix)}
+
+    if side_u in ("BUY", "SELL") and matrix.get("M15") in ("UNKNOWN", None):
+        matrix["M15"] = "BULLISH" if "BUY" in side_u else "BEARISH"
+    return matrix
+
+
 def _detect_market_regime(candles, h1_context=None, smc_ict=None):
     h1_ctx = h1_context if isinstance(h1_context, dict) else {}
     smc = smc_ict if isinstance(smc_ict, dict) else {}
@@ -1996,15 +2050,33 @@ def _compute_ai_confidence_score(payload):
     risk = payload.get("risk_management") if isinstance(payload.get("risk_management"), dict) else {}
 
     score = 35
-    notes = payload.get("notes") if isinstance(payload.get("notes"), list) else []
-    joined_notes = " ".join(str(x) for x in notes)
+    agree_ratio = None
 
-    agree_ratio = 0.5
-    m = re.search(r"(\d+)\s*/\s*(\d+)\s*Agree", joined_notes, re.IGNORECASE)
-    if m:
-        num, den = int(m.group(1)), max(1, int(m.group(2)))
-        agree_ratio = max(0.0, min(1.0, num / den))
-        score += int(round(agree_ratio * 25))
+    ai_cons = payload.get("ai_consensus")
+    if isinstance(ai_cons, dict):
+        num = ai_cons.get("agree")
+        den = ai_cons.get("total")
+        if isinstance(num, (int, float)) and isinstance(den, (int, float)) and den > 0:
+            agree_ratio = max(0.0, min(1.0, float(num) / float(den)))
+
+    if agree_ratio is None:
+        num = payload.get("ai_agree")
+        den = payload.get("ai_total")
+        if isinstance(num, (int, float)) and isinstance(den, (int, float)) and den > 0:
+            agree_ratio = max(0.0, min(1.0, float(num) / float(den)))
+
+    if agree_ratio is None:
+        notes = payload.get("notes") if isinstance(payload.get("notes"), list) else []
+        joined_notes = " ".join(str(x) for x in notes)
+        m = re.search(r"(\d+)\s*/\s*(\d+)\s*Agree", joined_notes, re.IGNORECASE)
+        if m:
+            num, den = int(m.group(1)), max(1, int(m.group(2)))
+            agree_ratio = max(0.0, min(1.0, num / den))
+
+    if agree_ratio is None:
+        agree_ratio = 0.5
+
+    score += int(round(agree_ratio * 25))
 
     smc_score = int(smc.get("score") or 0)
     score += min(20, smc_score * 4)
@@ -2050,14 +2122,16 @@ def apply_v3_ultra_spec_metadata(payload, candles=None):
     ai_conf = _compute_ai_confidence_score(out)
     regime_info = _detect_market_regime(candles, h1_context=mtf, smc_ict=smc)
 
-    mtf_matrix = {
-        "H4": mtf.get("h4_trend") or "UNKNOWN",
-        "H1": mtf.get("h1_bias") or "NEUTRAL",
-        "M30": "UNKNOWN",
-        "M15": "BULLISH" if "BUY" in side else ("BEARISH" if "SELL" in side else "NEUTRAL"),
-        "M5": "UNKNOWN",
-        "M1": "UNKNOWN",
-    }
+    mtf_matrix = out.get("_mtf_matrix_live")
+    if not isinstance(mtf_matrix, dict):
+        mtf_matrix = {
+            "H4": mtf.get("h4_trend") or "UNKNOWN",
+            "H1": mtf.get("h1_bias") or "NEUTRAL",
+            "M30": "UNKNOWN",
+            "M15": "BULLISH" if "BUY" in side else ("BEARISH" if "SELL" in side else "NEUTRAL"),
+            "M5": "UNKNOWN",
+            "M1": "UNKNOWN",
+        }
 
     entry_ref = out.get("entry")
     if entry_ref is None:
