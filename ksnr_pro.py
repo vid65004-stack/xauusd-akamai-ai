@@ -10,7 +10,7 @@ Additive K-SNR Auto Signal Blueprint (/api/ksnr_signal) for AKAMAI AI SIGNAL.
 - 4 Combo Bonus Strategies (+1 each, non-blocking): SMT Divergence (XAGUSD), PDH/PDL, Round Numbers, Breaker Block.
 - Lock (15m / 900s) applies to Limit prices + Auto-Unlock on SL/TP hit.
 - Cooldown (300s), $3.00 gap, Same-Candle, and Guard filters REMOVED.
-- Additive SMC + ICT + Price Action confluence + H4 Trend / H1 Structure metadata.
+- Additive SMC + ICT + QM + H4 Trend / H1 Structure + Risk Management metadata.
 """
 import datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -64,7 +64,7 @@ def _htf_bias(symbol, tf_label):
     rates = mt5.copy_rates_from_pos(symbol, htf, 0, 80)
     if rates is None or len(rates) < 55:
         return 0
-    closes = [float(r["close"]) for r in rates[:-1]]  # closed bars
+    closes = [float(r["close"]) for r in rates[:-1]]
     e20 = _ema_series(closes, 20)[-1]
     e50 = _ema_series(closes, 50)[-1]
     last_c = closes[-1]
@@ -118,7 +118,6 @@ def _analyze_tf(symbol, tf_label, mode="scalping", strategy="instant", strong_on
     vol_ratio = vols[-1] / max(1.0, avg_vol)
     htf = _htf_bias(symbol, tf_label)
 
-    # Anti-chase & chop checks
     dist_ema = abs(cur_close - ema_fast)
     overextended = dist_ema > (1.35 * atr)
     if strategy == "vip_pro":
@@ -143,7 +142,6 @@ def _analyze_tf(symbol, tf_label, mode="scalping", strategy="instant", strong_on
         and body_ratio >= min_body
     )
 
-    # Score Buy vs Sell A+ Confluence (max ~8 pts)
     buy_score = 0
     sell_score = 0
     buy_reasons = []
@@ -183,7 +181,6 @@ def _analyze_tf(symbol, tf_label, mode="scalping", strategy="instant", strong_on
     if 32.0 <= rsi_val <= 62.0 and sell_score > 0:
         sell_score += 1
 
-    # Penalize overextended / counter-RSI chasing
     if overextended or rsi_val > 72.0:
         buy_score = min(buy_score, 2)
     if overextended or rsi_val < 28.0:
@@ -217,7 +214,6 @@ def _analyze_tf(symbol, tf_label, mode="scalping", strategy="instant", strong_on
     ask = float(tick.ask) if tick is not None else float(closes[-1]) + 0.30
     now_ict = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7))).strftime("%H:%M:%S ICT")
 
-    # Strong Only Gate: NEVER force random entries or weak limit orders in choppy markets!
     if strong_only and (is_dead_chop or score < min_market_score):
         rr1, rr2 = (2.0, 3.2) if strategy in ("tight_sl", "vip_pro") else (1.6, 2.6)
         dist_sup = bid - recent_low
@@ -989,7 +985,6 @@ def _normalize_disp_sym(sym):
     return (sym or 'XAUUSD').strip().upper()
 
 
-# === 4 NEW PRO STRATEGIES: MSS+Sweep, Premium/Discount (OTE), Volume/Wick, Red-Folder News ===
 _news_cache = {"ts": 0.0, "events": []}
 
 
@@ -1099,7 +1094,6 @@ def _check_red_folder_news(window_minutes=30):
     return False, ""
 
 
-# === 4 COMBO BONUS STRATEGIES: SMT (XAGUSD), PDH/PDL, Round Numbers, Breaker Block ===
 def _check_smt_divergence(m15_c, disp_sym, side):
     if disp_sym != "XAUUSD" or not m15_c or len(m15_c) < 16:
         return False, ""
@@ -1250,7 +1244,7 @@ def _build_chart_analyzer_limit(sym):
         score += 1
         reasons.append(mss_lbl)
 
-    pd_ok, pd_lbl, pd_ote = _check_premium_discount(sw_low, sw_high, spot, side)
+    pd_ok, pd_lbl, _ = _check_premium_discount(sw_low, sw_high, spot, side)
     if pd_ok:
         score += 1
         reasons.append(pd_lbl)
@@ -1371,7 +1365,6 @@ def _build_chart_analyzer_limit(sym):
     return apply_smc_ict_to_signal(out, m15_c, symbol=disp_sym, digits=dec)
 
 
-# === 15-Minute Limit Price Lock ONLY + Auto-Unlock on SL/TP2 ===
 _LIMIT_PRICE_LOCK = {}
 _LIMIT_LOCK_SECONDS = 900.0
 
@@ -1556,7 +1549,7 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         _sig_4ai_cache[sig_key] = out
         return jsonify(out)
 
-    # === ADD-ONLY HOOK: Normalize XAUUSD R:R + SMC/ICT + H4/H1 Context + Spot/Vol/RSI guard ===
+    # === ADD-ONLY HOOK: Normalize XAUUSD R:R + SMC/ICT + QM + H4/H1 + Risk Mgmt + Spot/Vol/RSI guard ===
     @bp.after_request
     def _ksnr_after_request_rr_guard(response):
         try:
@@ -1573,14 +1566,17 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
             fixed = apply_ksnr_spot_and_vol_rsi_guard(fixed)
             if isinstance(fixed, dict) and fixed.get("ok"):
                 sym_disp = _normalize_disp_sym(fixed.get("symbol") or request.args.get("symbol") or "XAUUSD")
-                if "smc_ict" not in fixed:
-                    tf_req = (request.args.get("tf") or fixed.get("timeframe") or "M15").upper()
-                    candles, _, _ = _get_chart_candles(sym_disp, sym_disp, tf_req)
-                    if candles:
-                        fixed = apply_smc_ict_to_signal(fixed, candles, symbol=sym_disp, digits=int(fixed.get("decimals") or 2))
+                tf_req = (request.args.get("tf") or fixed.get("timeframe") or "M15").upper()
+                candles, _, _ = _get_chart_candles(sym_disp, sym_disp, tf_req)
+                if candles and "smc_ict" not in fixed:
+                    fixed = apply_smc_ict_to_signal(fixed, candles, symbol=sym_disp, digits=int(fixed.get("decimals") or 2))
+                if candles and "qm_context" not in fixed:
+                    fixed = apply_qm_to_signal(fixed, candles, digits=int(fixed.get("decimals") or 2))
                 if "mtf_context" not in fixed:
                     mt5_sym, disp_sym = _resolve_symbol_for_chart(sym_disp, state, lock, broker_symbols)
                     fixed = apply_h4_h1_context(fixed, mt5_sym, disp_sym)
+                if "risk_management" not in fixed:
+                    fixed = apply_risk_management_rules(fixed)
             if fixed is not payload:
                 response.set_data(json.dumps(fixed))
         except Exception:
@@ -1731,6 +1727,87 @@ def apply_smc_ict_to_signal(signal_dict, candles, symbol="XAUUSD", digits=2):
     return out
 
 
+# === ADD-ONLY PATCH: Quasimodo (QM) Pattern Detector (Non-Blocking Metadata) ===
+def detect_qm_pattern(candles, side_hint="", digits=2):
+    out = {
+        "detected": False,
+        "pattern": "NONE",
+        "bias": "NEUTRAL",
+        "left_shoulder": None,
+        "head": None,
+        "neckline_or_mpl": None,
+        "zone_low": None,
+        "zone_high": None,
+        "aligned_with_side": None,
+    }
+    if not candles or len(candles) < 18:
+        return out
+
+    highs = [float(c["high"]) for c in candles]
+    lows = [float(c["low"]) for c in candles]
+    closes = [float(c["close"]) for c in candles]
+    sw = _swings(highs, lows, window=2)
+    sh = sw.get("highs") or []
+    sl = sw.get("lows") or []
+
+    if len(sl) >= 2 and len(sh) >= 2:
+        ls_idx, ls_px = sl[-2]
+        hd_idx, hd_px = sl[-1]
+        prev_hi_px = sh[-2][1]
+        curr_hi_px = sh[-1][1]
+        if hd_idx > ls_idx and hd_px < ls_px and curr_hi_px > prev_hi_px and closes[-1] > hd_px:
+            pad = max((curr_hi_px - hd_px) * 0.04, 10 ** (-digits) * 20)
+            out.update({
+                "detected": True,
+                "pattern": "BULLISH_QM",
+                "bias": "BULLISH",
+                "left_shoulder": round(ls_px, digits),
+                "head": round(hd_px, digits),
+                "neckline_or_mpl": round(prev_hi_px, digits),
+                "zone_low": round(ls_px - pad, digits),
+                "zone_high": round(ls_px + pad, digits),
+            })
+
+    if not out["detected"] and len(sh) >= 2 and len(sl) >= 2:
+        ls_idx, ls_px = sh[-2]
+        hd_idx, hd_px = sh[-1]
+        prev_lo_px = sl[-2][1]
+        curr_lo_px = sl[-1][1]
+        if hd_idx > ls_idx and hd_px > ls_px and curr_lo_px < prev_lo_px and closes[-1] < hd_px:
+            pad = max((hd_px - curr_lo_px) * 0.04, 10 ** (-digits) * 20)
+            out.update({
+                "detected": True,
+                "pattern": "BEARISH_QM",
+                "bias": "BEARISH",
+                "left_shoulder": round(ls_px, digits),
+                "head": round(hd_px, digits),
+                "neckline_or_mpl": round(prev_lo_px, digits),
+                "zone_low": round(ls_px - pad, digits),
+                "zone_high": round(ls_px + pad, digits),
+            })
+
+    side_u = str(side_hint or "").upper()
+    if out["detected"] and side_u in ("BUY", "SELL"):
+        want = "BULLISH" if side_u == "BUY" else "BEARISH"
+        out["aligned_with_side"] = (out["bias"] == want)
+    return out
+
+
+def apply_qm_to_signal(payload, candles, digits=2):
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return payload
+    out = dict(payload)
+    side_u = str(out.get("side") or "").upper()
+    qm = detect_qm_pattern(candles, side_hint=side_u, digits=digits)
+    out["qm_context"] = qm
+    notes = out.get("notes")
+    if isinstance(notes, list) and qm.get("detected"):
+        tag = f"📐 QM: {qm['pattern']} (LS={qm['left_shoulder']}, aligned={qm['aligned_with_side']})"
+        if tag not in notes:
+            out["notes"] = list(notes) + [tag]
+    return out
+
+
 # === ADD-ONLY PATCH: H4 Trend + H1 Structure Filter (Non-Blocking Metadata) ===
 def _evaluate_h4_h1_mtf_bias(mt5_sym, disp_sym, side_hint=""):
     out = {
@@ -1794,6 +1871,84 @@ def apply_h4_h1_context(payload, mt5_sym, disp_sym):
         tag = f"🧱 MTF: {ctx['mtf_summary']} | aligned={ctx['aligned_with_side']}"
         if tag not in notes:
             out["notes"] = list(notes) + [tag]
+    return out
+
+
+# === ADD-ONLY PATCH: Risk Management Rules (Non-Blocking Metadata) ===
+def apply_risk_management_rules(payload, risk_min_pct=0.5, risk_max_pct=1.0):
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return payload
+
+    out = dict(payload)
+    side = str(out.get("side") or "").upper()
+    entry = out.get("entry") if out.get("entry") is not None else (out.get("price") if out.get("price") is not None else out.get("spot"))
+    sl = out.get("sl")
+    tp1 = out.get("tp1")
+
+    mtf = out.get("mtf_context") or {}
+    if isinstance(mtf, str):
+        try:
+            mtf = json.loads(mtf)
+        except Exception:
+            mtf = {}
+
+    aligned = mtf.get("aligned_with_side")
+    h1_struct = str(mtf.get("h1_structure") or "").upper()
+
+    actual_rr = None
+    try:
+        if entry is not None and sl is not None and tp1 is not None:
+            e, s, t = float(entry), float(sl), float(tp1)
+            risk_dist = abs(e - s)
+            reward_dist = abs(t - e)
+            if risk_dist > 0:
+                actual_rr = round(reward_dist / risk_dist, 2)
+    except Exception:
+        actual_rr = None
+
+    wait_confirmation = False
+    reason = ""
+    if side in ("BUY", "SELL"):
+        if aligned is False or h1_struct == "RANGE":
+            wait_confirmation = True
+            reason = "Setup មិនទាន់ច្បាស់ (H1=RANGE ឬ MTF មិន aligned) -> រង់ចាំ Confirmation ល្អជាង Limit Order"
+        elif actual_rr is not None and actual_rr < 2.0:
+            wait_confirmation = True
+            reason = f"RR បច្ចុប្បន្ន {actual_rr} ទាបជាងគោលដៅ 1:2 -> គួរប្រុងប្រយ័ត្ន"
+
+    rules = [
+        f"Risk / Order: {risk_min_pct}%–{risk_max_pct}% ក្នុងមួយ Order",
+        "RR: 1:2 ឬ 1:3",
+        "Zone & Limit: មិនដាក់ Limit Order ច្រើននៅតំបន់តែមួយ",
+        "Discipline: មិនបន្ថែម Order ដើម្បីសងការខាត (no revenge/averaging down)",
+        "Structure: លុប Pending Order ប្រសិនបើ Market Structure ប្រែប្រួល",
+        "ចំណាំ: Limit Order អាចត្រូវបាន Fill ដោយគ្មានការបញ្ជាក់ថាតម្លៃនឹងបត់ត្រឡប់ទេ ដូច្នេះបើ Setup មិនច្បាស់ គួររង់ចាំ Confirmation។",
+    ]
+
+    out["risk_management"] = {
+        "risk_pct_range": f"{risk_min_pct}%-{risk_max_pct}%",
+        "target_rr": "1:2 - 1:3",
+        "actual_rr_tp1": actual_rr,
+        "max_orders_per_zone": 1,
+        "no_revenge_averaging": True,
+        "cancel_pending_on_structure_shift": True,
+        "wait_confirmation": wait_confirmation,
+        "confirmation_note": reason or "Setup ស្របគ្នាជាមួយ MTF — នៅតែប្រើ Risk 0.5%–1% ក្នុងមួយ Order",
+        "rules": rules,
+    }
+
+    why_lines = out.get("why_lines")
+    if isinstance(why_lines, list) and wait_confirmation and reason:
+        tag_line = f"[RISK] {reason}"
+        if tag_line not in why_lines:
+            out["why_lines"] = list(why_lines) + [tag_line]
+
+    notes = out.get("notes")
+    if isinstance(notes, list) and reason:
+        tag_note = f"🛡️ Risk: {reason}"
+        if tag_note not in notes:
+            out["notes"] = list(notes) + [tag_note]
+
     return out
 
 
