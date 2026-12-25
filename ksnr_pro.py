@@ -1566,6 +1566,26 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         _sig_4ai_cache[sig_key] = out
         return jsonify(out)
 
+    # === ADD-ONLY HOOK: Normalize XAUUSD R:R on responses without touching legacy route bodies ===
+    @bp.after_request
+    def _ksnr_after_request_rr_guard(response):
+        try:
+            path = request.path or ""
+            if not path.endswith(("/api/ksnr_signal", "/api/analyze_charts_pro", "/api/chart_analyzer_pro")):
+                return response
+            if not response.is_json:
+                return response
+            payload = response.get_json(silent=True)
+            if not isinstance(payload, dict):
+                return response
+            profile = "limit" if path.endswith("/api/chart_analyzer_pro") else "terminal"
+            fixed = normalize_xau_signal_rr(payload, profile=profile)
+            if fixed is not payload:
+                response.set_data(json.dumps(fixed))
+        except Exception:
+            pass
+        return response
+
     return bp
 
 
@@ -1580,4 +1600,61 @@ def _apply_pro_ksnr_guard(res, symbol, tf_label="M15", cooldown_seconds=0, min_p
     out = dict(res)
     out["guard_status"] = "PASSED"
     out["guard_reason"] = "DISABLED"
+    return out
+
+
+# === ADD-ONLY PATCH: XAUUSD SL/TP R:R Normalizer (Does NOT alter legacy code above) ===
+def _xau_sl_tp_distances_v2(atr, swing_dist=0.0, profile="terminal"):
+    atr_safe = max(float(atr or 1.0), 0.5)
+    swing_safe = max(float(swing_dist or 0.0), 0.0)
+    if profile == "limit":
+        sl_dist = max(6.0, min(max(atr_safe * 1.35, min(swing_safe + atr_safe * 0.25, atr_safe * 2.4)), 22.0))
+        r1, r2, r3 = 1.2, 1.8, 2.5
+    else:
+        sl_dist = max(8.0, min(max(atr_safe * 1.4, swing_safe * 0.65), 24.0))
+        r1, r2, r3 = 1.15, 1.75, 2.4
+    return round(sl_dist, 2), round(sl_dist * r1, 2), round(sl_dist * r2, 2), round(sl_dist * r3, 2)
+
+
+def normalize_xau_signal_rr(payload, atr=None, profile="terminal"):
+    """Non-destructive wrapper: keeps original fields and only fixes XAUUSD SL/TP when TP1 < SL."""
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return payload
+    sym = str(payload.get("symbol") or "").upper()
+    if "XAU" not in sym:
+        return payload
+
+    out = dict(payload)
+    side = str(out.get("side") or "").upper()
+    entry = out.get("entry")
+    if entry is None:
+        entry = out.get("price") if out.get("price") is not None else out.get("entry_low")
+    sl = out.get("sl")
+    tp1 = out.get("tp1")
+    if entry is None or sl is None or tp1 is None or side == "WAIT":
+        return out
+
+    entry_f, sl_f, tp1_f = float(entry), float(sl), float(tp1)
+    risk = abs(entry_f - sl_f)
+    rew1 = abs(tp1_f - entry_f)
+    if risk <= 0:
+        return out
+
+    if rew1 < risk * 1.05:
+        sl_d, tp1_d, tp2_d, tp3_d = _xau_sl_tp_distances_v2(atr or risk / 1.5, swing_dist=risk, profile=profile)
+        if "BUY" in side:
+            out["sl"] = round(entry_f - sl_d, 2)
+            out["tp1"] = round(entry_f + tp1_d, 2)
+            out["tp2"] = round(entry_f + tp2_d, 2)
+            if "tp3" in out or out.get("tp3") is not None:
+                out["tp3"] = round(entry_f + tp3_d, 2)
+        elif "SELL" in side:
+            out["sl"] = round(entry_f + sl_d, 2)
+            out["tp1"] = round(entry_f - tp1_d, 2)
+            out["tp2"] = round(entry_f - tp2_d, 2)
+            if "tp3" in out or out.get("tp3") is not None:
+                out["tp3"] = round(entry_f - tp3_d, 2)
+        out["rr"] = f"1:{tp1_d / sl_d:.2f} / 1:{tp2_d / sl_d:.2f}"
+        out["rr_tp1"] = f"1:{tp1_d / sl_d:.2f}"
+        out["rr_normalized"] = True
     return out
