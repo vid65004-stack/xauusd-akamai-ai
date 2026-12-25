@@ -472,6 +472,60 @@ def analyze_market_mix(model_id, image_b64, image_mime, sym, tf_label, spot, h1_
         "fast_mode": bool(fast_mode),
         "latency_ms": latency_ms,
         "models": results,
-        "breakdown": [f"? {r['model_label']} [{r['chart_bias']}]: {r['vision_note']}" for r in results],
+        "breakdown": [f"• {r['model_label']} [{r['chart_bias']}]: {r['vision_note']}" for r in results],
     }
     return out_mix
+
+
+# === ADD-ONLY PATCH: Consensus Diversity + Cache + Disagreement Guard ===
+def _mix_cache_key(model_id, sym, tf_label, spot, h1_label, has_img, indicators_ctx, fast_mode):
+    return (
+        (model_id or "consensus-6").strip().lower(),
+        (sym or "XAUUSD").strip().upper(),
+        (tf_label or "M15").strip().upper(),
+        round(float(spot or 0.0), 1),
+        str(h1_label or ""),
+        bool(has_img),
+        str(indicators_ctx or "")[:60],
+        bool(fast_mode),
+    )
+
+
+def analyze_market_mix_guarded(
+    model_id, image_b64, image_mime, sym, tf_label, spot, h1_label,
+    h1_adx, h1_rsi, recent_low, recent_high, indicators_ctx="", fast_mode=True, ttl_sec=20.0
+):
+    """Non-destructive wrapper: caches 6-AI consensus, flags fallback-heavy votes, and cleans breakdown."""
+    key = _mix_cache_key(model_id, sym, tf_label, spot, h1_label, bool(image_b64), indicators_ctx, fast_mode)
+    now_t = _t.time()
+    cached = _AI_MIX_FAST_CACHE.get(key)
+    if cached and (now_t - cached[0]) < float(ttl_sec):
+        return dict(cached[1])
+
+    out = analyze_market_mix(
+        model_id, image_b64, image_mime, sym, tf_label, spot, h1_label,
+        h1_adx, h1_rsi, recent_low, recent_high, indicators_ctx=indicators_ctx, fast_mode=fast_mode
+    )
+    if not isinstance(out, dict):
+        return out
+
+    models = out.get("models") or []
+    live_models = [m for m in models if str(m.get("mode") or "") not in ("Quant Sync", "Fast Sync")]
+    total = len(models)
+    live_count = len(live_models)
+
+    out["live_models_count"] = live_count
+    out["fallback_models_count"] = max(0, total - live_count)
+    out["consensus_quality"] = "LIVE_AI" if live_count >= 4 else ("PARTIAL_AI" if live_count >= 1 else "QUANT_FALLBACK")
+    if models:
+        out["breakdown"] = [
+            f"• {m.get('model_label')} [{m.get('chart_bias')}] ({m.get('mode', 'AI')}): {m.get('vision_note')}"
+            for m in models
+        ]
+
+    _AI_MIX_FAST_CACHE[key] = (now_t, dict(out))
+    if len(_AI_MIX_FAST_CACHE) > 128:
+        oldest = sorted(_AI_MIX_FAST_CACHE.items(), key=lambda kv: kv[1][0])[:32]
+        for k, _ in oldest:
+            _AI_MIX_FAST_CACHE.pop(k, None)
+    return out
