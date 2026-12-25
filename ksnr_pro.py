@@ -10,7 +10,7 @@ Additive K-SNR Auto Signal Blueprint (/api/ksnr_signal) for AKAMAI AI SIGNAL.
 - 4 Combo Bonus Strategies (+1 each, non-blocking): SMT Divergence (XAGUSD), PDH/PDL, Round Numbers, Breaker Block.
 - Lock (15m / 900s) applies to Limit prices + Auto-Unlock on SL/TP hit.
 - Cooldown (300s), $3.00 gap, Same-Candle, and Guard filters REMOVED.
-- Additive SMC + ICT + Price Action confluence (BOS/CHOCH, Fresh OB, Unfilled FVG, Sweep, Fib 50% Discount/Premium).
+- Additive SMC + ICT + Price Action confluence + H4 Trend / H1 Structure metadata.
 """
 import datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -900,7 +900,6 @@ def _build_chart_terminal_signal(
     if dxy_note:
         notes.append(f"💵 {dxy_note}.")
 
-    # Show 4 Combo Bonus Confluence Notes on Analyze Charts too
     if side in ("BUY", "SELL"):
         smt_ok, smt_lbl = _check_smt_divergence(m15_c, disp_sym, side)
         if smt_ok:
@@ -995,7 +994,6 @@ _news_cache = {"ts": 0.0, "events": []}
 
 
 def _check_mss_and_sweep(m15_c, side):
-    """Detect Market Structure Shift (MSS/CHOCH) + Liquidity Sweep on M15."""
     if not m15_c or len(m15_c) < 20:
         return False, ""
     bars = m15_c[-20:]
@@ -1023,14 +1021,13 @@ def _check_mss_and_sweep(m15_c, side):
 
 
 def _check_premium_discount(sw_low, sw_high, price, side):
-    """Fibonacci Premium/Discount + OTE (0.618-0.786) zone check."""
     rng = sw_high - sw_low
     if rng <= 1e-6:
         return False, "", False
-    pos = (price - sw_low) / rng  # 0 = low, 1 = high
+    pos = (price - sw_low) / rng
     if side == "BUY":
         in_discount = pos <= 0.50
-        in_ote = 0.214 <= pos <= 0.382  # retraced 61.8% - 78.6% from high
+        in_ote = 0.214 <= pos <= 0.382
         if in_ote:
             return True, "Discount OTE (0.618-0.786)", True
         if in_discount:
@@ -1047,7 +1044,6 @@ def _check_premium_discount(sw_low, sw_high, price, side):
 
 
 def _check_volume_and_wick(m15_c, side):
-    """Volume Spike (>= 1.2x avg) or strong rejection wick confirmation."""
     if not m15_c or len(m15_c) < 22:
         return False, ""
     vols = [float(c.get("tick_volume") or 0.0) for c in m15_c[-21:-1]]
@@ -1069,7 +1065,6 @@ def _check_volume_and_wick(m15_c, side):
 
 
 def _check_red_folder_news(window_minutes=30):
-    """Auto High-Impact USD Red Folder News filter via ForexFactory JSON (cached 15m)."""
     now_t = time.time()
     if (now_t - _news_cache["ts"]) > 900.0 or not _news_cache["events"]:
         try:
@@ -1106,7 +1101,6 @@ def _check_red_folder_news(window_minutes=30):
 
 # === 4 COMBO BONUS STRATEGIES: SMT (XAGUSD), PDH/PDL, Round Numbers, Breaker Block ===
 def _check_smt_divergence(m15_c, disp_sym, side):
-    """SMT Divergence: Compare XAUUSD recent swing vs XAGUSD (Silver)."""
     if disp_sym != "XAUUSD" or not m15_c or len(m15_c) < 16:
         return False, ""
     try:
@@ -1133,7 +1127,6 @@ def _check_smt_divergence(m15_c, disp_sym, side):
 
 
 def _check_pdh_pdl(mt5_sym, disp_sym, price, side, tol=2.0):
-    """Previous Day High (PDH) / Previous Day Low (PDL) liquidity check."""
     try:
         d1_c, _, _ = _get_chart_candles(mt5_sym, disp_sym, "H1")
         if not d1_c or len(d1_c) < 30:
@@ -1151,7 +1144,6 @@ def _check_pdh_pdl(mt5_sym, disp_sym, price, side, tol=2.0):
 
 
 def _check_round_number(price, step=10.0, tol=1.50):
-    """Psychological round number check ($10 / $25 / $50 on XAUUSD)."""
     if not price:
         return False, ""
     nearest = round(float(price) / step) * step
@@ -1161,7 +1153,6 @@ def _check_round_number(price, step=10.0, tol=1.50):
 
 
 def _check_breaker_block(m15_c, side, price, atr):
-    """Detect invalidated Order Block (Breaker Block) near entry price."""
     if not m15_c or len(m15_c) < 20:
         return False, ""
     bars = m15_c[-20:-2]
@@ -1199,7 +1190,6 @@ def _build_chart_analyzer_limit(sym):
     sw_high = max(c["high"] for c in m15_c[-24:])
     sw_low = min(c["low"] for c in m15_c[-24:])
 
-    # Strong HTF trend required
     if h1_ema9 > h1_ema21 and h1_adx >= 18:
         side = "BUY"
         h1_lbl = "H1 Bullish"
@@ -1255,7 +1245,6 @@ def _build_chart_analyzer_limit(sym):
         score += 1
         reasons.append("Asia Sweep")
 
-    # --- Apply 4 New Pro Strategies ---
     mss_ok, mss_lbl = _check_mss_and_sweep(m15_c, side)
     if mss_ok:
         score += 1
@@ -1271,7 +1260,6 @@ def _build_chart_analyzer_limit(sym):
         score += 1
         reasons.append(vol_lbl)
 
-    # --- 4 Combo Bonus Strategies (+1 each, non-blocking) ---
     smt_ok, smt_lbl = _check_smt_divergence(m15_c, disp_sym, side)
     if smt_ok:
         score += 1
@@ -1296,7 +1284,6 @@ def _build_chart_analyzer_limit(sym):
     if news_blocked:
         sc_warns.append(news_warn)
 
-    # Strong Limit Only Gate: require Score >= 6, not dead rollover, no Red-Folder USD News
     if kz["is_dead"] or news_blocked or score < 6:
         why_skip = (
             news_warn if news_blocked
@@ -1385,8 +1372,8 @@ def _build_chart_analyzer_limit(sym):
 
 
 # === 15-Minute Limit Price Lock ONLY + Auto-Unlock on SL/TP2 ===
-_LIMIT_PRICE_LOCK = {}  # key: (symbol, tf, side) -> {"ts": float, "data": dict}
-_LIMIT_LOCK_SECONDS = 900.0  # 15 minutes
+_LIMIT_PRICE_LOCK = {}
+_LIMIT_LOCK_SECONDS = 900.0
 
 
 def _is_limit_hit_sl_or_tp(cached_data, cur_price):
@@ -1410,7 +1397,7 @@ def _lock_limit_only(res, symbol, tf_label):
         return res
     side = str(res.get("side") or "").upper()
     if "LIMIT" not in side:
-        return res  # Never lock BUY/SELL or cause WAIT
+        return res
 
     key = (str(res.get("symbol") or symbol).upper(), str(tf_label).upper(), side)
     now_t = time.time()
@@ -1448,10 +1435,9 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         res = _lock_limit_only(res, sym, tf)
         return jsonify(_apply_pro_ksnr_guard(res, sym, tf))
 
-    _ac_pro_limit_lock = {}  # key: (symbol, tf) -> {"ts": float, "data": dict}
+    _ac_pro_limit_lock = {}
 
     def _lock_analyze_charts_limit(res, mt5_sym, disp_sym, tf_label):
-        """Lock /api/analyze_charts_pro Limit Zone (Entry/SL/TP) for 900s (15m), auto-unlock on SL or TP1 hit."""
         if not isinstance(res, dict) or not res.get("ok"):
             return res
         key = (str(disp_sym).upper(), str(tf_label).upper())
@@ -1511,7 +1497,7 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         sym = _normalize_disp_sym(request.args.get("symbol") or "XAUUSD")
         now_t = time.time()
         cached = _ca_pro_cache.get(sym)
-        if cached and (now_t - cached.get("_ts", 0)) < 900.0:  # 15 minutes Limit lock
+        if cached and (now_t - cached.get("_ts", 0)) < 900.0:
             cur_px = None
             try:
                 _, cur_px, _ = _get_chart_candles(sym, sym, "M1")
@@ -1570,7 +1556,7 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         _sig_4ai_cache[sig_key] = out
         return jsonify(out)
 
-    # === ADD-ONLY HOOK: Normalize XAUUSD R:R + SMC/ICT + Spot/Vol/RSI guard without touching legacy route bodies ===
+    # === ADD-ONLY HOOK: Normalize XAUUSD R:R + SMC/ICT + H4/H1 Context + Spot/Vol/RSI guard ===
     @bp.after_request
     def _ksnr_after_request_rr_guard(response):
         try:
@@ -1585,12 +1571,16 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
             profile = "limit" if path.endswith("/api/chart_analyzer_pro") else "terminal"
             fixed = normalize_xau_signal_rr(payload, profile=profile)
             fixed = apply_ksnr_spot_and_vol_rsi_guard(fixed)
-            if isinstance(fixed, dict) and fixed.get("ok") and "smc_ict" not in fixed:
+            if isinstance(fixed, dict) and fixed.get("ok"):
                 sym_disp = _normalize_disp_sym(fixed.get("symbol") or request.args.get("symbol") or "XAUUSD")
-                tf_req = (request.args.get("tf") or fixed.get("timeframe") or "M15").upper()
-                candles, _, _ = _get_chart_candles(sym_disp, sym_disp, tf_req)
-                if candles:
-                    fixed = apply_smc_ict_to_signal(fixed, candles, symbol=sym_disp, digits=int(fixed.get("decimals") or 2))
+                if "smc_ict" not in fixed:
+                    tf_req = (request.args.get("tf") or fixed.get("timeframe") or "M15").upper()
+                    candles, _, _ = _get_chart_candles(sym_disp, sym_disp, tf_req)
+                    if candles:
+                        fixed = apply_smc_ict_to_signal(fixed, candles, symbol=sym_disp, digits=int(fixed.get("decimals") or 2))
+                if "mtf_context" not in fixed:
+                    mt5_sym, disp_sym = _resolve_symbol_for_chart(sym_disp, state, lock, broker_symbols)
+                    fixed = apply_h4_h1_context(fixed, mt5_sym, disp_sym)
             if fixed is not payload:
                 response.set_data(json.dumps(fixed))
         except Exception:
@@ -1616,7 +1606,6 @@ def _swings(highs, lows, window=2):
 
 
 def detect_smc_ict_confluence(candles, entry_price=None, side_hint=None, digits=2):
-    """Evaluate BOS/CHOCH, Fresh OB, Unfilled FVG, Liquidity Sweep, and Fib 50% Premium/Discount."""
     if not candles or len(candles) < 12:
         return {
             "score": 0,
@@ -1742,12 +1731,74 @@ def apply_smc_ict_to_signal(signal_dict, candles, symbol="XAUUSD", digits=2):
     return out
 
 
+# === ADD-ONLY PATCH: H4 Trend + H1 Structure Filter (Non-Blocking Metadata) ===
+def _evaluate_h4_h1_mtf_bias(mt5_sym, disp_sym, side_hint=""):
+    out = {
+        "h4_trend": "UNKNOWN",
+        "h4_adx": None,
+        "h1_structure": "UNKNOWN",
+        "h1_bias": "NEUTRAL",
+        "aligned_with_side": None,
+        "mtf_summary": "H4/H1 unavailable",
+    }
+    try:
+        h4_c, _, _ = _get_chart_candles(mt5_sym, disp_sym, "H4")
+        if h4_c and len(h4_c) >= 55:
+            h4_closes = [float(c["close"]) for c in h4_c]
+            e20 = _ema_series(h4_closes, 20)[-1]
+            e50 = _ema_series(h4_closes, 50)[-1]
+            adx4 = _calc_adx_simple(h4_c, 14)
+            out["h4_adx"] = adx4
+            if adx4 >= 18 and h4_closes[-1] > e20 > e50:
+                out["h4_trend"] = "BULLISH"
+            elif adx4 >= 18 and h4_closes[-1] < e20 < e50:
+                out["h4_trend"] = "BEARISH"
+            else:
+                out["h4_trend"] = "RANGE"
+    except Exception:
+        pass
+
+    try:
+        h1_c, _, _ = _get_chart_candles(mt5_sym, disp_sym, "H1")
+        if h1_c and len(h1_c) >= 12:
+            smc_h1 = detect_smc_ict_confluence(h1_c, side_hint=side_hint, digits=_symbol_decimals(disp_sym))
+            out["h1_structure"] = smc_h1.get("structure", "RANGE")
+            out["h1_bias"] = smc_h1.get("bias", "NEUTRAL")
+    except Exception:
+        pass
+
+    side_u = str(side_hint or "").upper()
+    if side_u in ("BUY", "SELL"):
+        want = "BULLISH" if side_u == "BUY" else "BEARISH"
+        out["aligned_with_side"] = bool(out["h4_trend"] == want and out["h1_bias"] == want)
+    elif out["h4_trend"] != "UNKNOWN" and out["h1_bias"] != "UNKNOWN":
+        out["aligned_with_side"] = (out["h4_trend"] == out["h1_bias"])
+
+    out["mtf_summary"] = (
+        f"H4={out['h4_trend']}"
+        + (f"(ADX {out['h4_adx']})" if out["h4_adx"] is not None else "")
+        + f" | H1={out['h1_structure']}({out['h1_bias']})"
+    )
+    return out
+
+
+def apply_h4_h1_context(payload, mt5_sym, disp_sym):
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return payload
+    out = dict(payload)
+    side_u = str(out.get("side") or "").upper()
+    ctx = _evaluate_h4_h1_mtf_bias(mt5_sym, disp_sym, side_hint=side_u)
+    out["mtf_context"] = ctx
+    notes = out.get("notes")
+    if isinstance(notes, list):
+        tag = f"🧱 MTF: {ctx['mtf_summary']} | aligned={ctx['aligned_with_side']}"
+        if tag not in notes:
+            out["notes"] = list(notes) + [tag]
+    return out
+
+
 # === Cooldown / $3.00 Gap / Same-Candle / HTF Guard REMOVED (Pass-through) ===
 def _apply_pro_ksnr_guard(res, symbol, tf_label="M15", cooldown_seconds=0, min_price_distance=0.0):
-    """
-    Guard, Cooldown (300s), $3.00 gap, Same-Candle, and HTF Bullish SELL block removed.
-    Passes signals straight through unchanged.
-    """
     if not isinstance(res, dict) or not res.get("ok"):
         return res
     out = dict(res)
@@ -1770,7 +1821,6 @@ def _xau_sl_tp_distances_v2(atr, swing_dist=0.0, profile="terminal"):
 
 
 def normalize_xau_signal_rr(payload, atr=None, profile="terminal"):
-    """Non-destructive wrapper: keeps original fields and only fixes XAUUSD SL/TP when TP1 < SL."""
     if not isinstance(payload, dict) or not payload.get("ok"):
         return payload
     sym = str(payload.get("symbol") or "").upper()
@@ -1855,7 +1905,6 @@ def _ksnr_extract_rsi(payload):
 
 
 def apply_ksnr_spot_and_vol_rsi_guard(payload, min_vol_ratio=0.5, rsi_hi=75.0, rsi_lo=25.0):
-    """Non-destructive helper: syncs spot across display fields and adds soft Vol/RSI badges."""
     if not isinstance(payload, dict) or not payload.get("ok"):
         return payload
 
