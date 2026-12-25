@@ -7,6 +7,7 @@ AKAMAI AI SIGNAL - Market-Only Auto-Trader (XAUUSD + BTCUSD)
 import json
 import math
 import os
+import re
 import sys
 import time
 import urllib.request
@@ -93,7 +94,10 @@ def parse_signal(sym, data):
     side = str(data.get("side") or "WAIT").upper().strip()
     if side not in ("BUY", "SELL"):
         return log_once(sym, f"[{sym}] {side} - no market entry")
-    agree = int(num(data.get("agree_count")) or 0)
+    # the API reports agreement only as text, e.g. "6/6 Agree BULLISH"
+    word = "BULLISH" if side == "BUY" else "BEARISH"
+    found = re.findall(rf"(\d)/6 Agree {word}", json.dumps(data, ensure_ascii=False))
+    agree = min(map(int, found)) if found else 0
     if agree < MIN_AI_AGREE:
         return log_once(sym, f"[{sym}] {side} weak ({agree}/6)")
     sl, tp1, tp2 = num(data.get("sl")), num(data.get("tp1")), num(data.get("tp2"))
