@@ -15,6 +15,7 @@ import datetime
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import re
 import time
 import urllib.request
 import MetaTrader5 as mt5
@@ -1566,7 +1567,7 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         _sig_4ai_cache[sig_key] = out
         return jsonify(out)
 
-    # === ADD-ONLY HOOK: Normalize XAUUSD R:R on responses without touching legacy route bodies ===
+    # === ADD-ONLY HOOK: Normalize XAUUSD R:R + Spot/Vol/RSI guard without touching legacy route bodies ===
     @bp.after_request
     def _ksnr_after_request_rr_guard(response):
         try:
@@ -1580,6 +1581,7 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
                 return response
             profile = "limit" if path.endswith("/api/chart_analyzer_pro") else "terminal"
             fixed = normalize_xau_signal_rr(payload, profile=profile)
+            fixed = apply_ksnr_spot_and_vol_rsi_guard(fixed)
             if fixed is not payload:
                 response.set_data(json.dumps(fixed))
         except Exception:
@@ -1657,4 +1659,93 @@ def normalize_xau_signal_rr(payload, atr=None, profile="terminal"):
         out["rr"] = f"1:{tp1_d / sl_d:.2f} / 1:{tp2_d / sl_d:.2f}"
         out["rr_tp1"] = f"1:{tp1_d / sl_d:.2f}"
         out["rr_normalized"] = True
+    return out
+
+
+# === ADD-ONLY PATCH: Spot Sync + Soft Vol/RSI Guard (Does NOT alter legacy code above) ===
+def _ksnr_extract_vol_ratio(payload):
+    if not isinstance(payload, dict):
+        return None
+    for k in ("vol_ratio", "volume_ratio"):
+        v = payload.get(k)
+        if isinstance(v, (int, float)):
+            return float(v)
+    order_flow = payload.get("order_flow")
+    if isinstance(order_flow, dict) and isinstance(order_flow.get("vol_ratio"), (int, float)):
+        return float(order_flow["vol_ratio"])
+    text = " ".join(
+        str(x) for x in (
+            payload.get("why") or "",
+            payload.get("note") or "",
+            " ".join(payload.get("why_lines") or []),
+            " ".join(payload.get("notes") or []),
+        )
+    )
+    m = re.search(r"Vol\s*([0-9]+(?:\.[0-9]+)?)x", text, re.IGNORECASE)
+    return float(m.group(1)) if m else None
+
+
+def _ksnr_extract_rsi(payload):
+    if not isinstance(payload, dict):
+        return None
+    for k in ("rsi", "m15_rsi", "h1_rsi"):
+        v = payload.get(k)
+        if isinstance(v, (int, float)):
+            return float(v)
+    text = " ".join(
+        str(x) for x in (
+            payload.get("macro_desc") or "",
+            payload.get("why") or "",
+            " ".join(payload.get("why_lines") or []),
+        )
+    )
+    m = re.search(r"RSI(?:\s+at)?\s*([0-9]+(?:\.[0-9]+)?)", text, re.IGNORECASE)
+    return float(m.group(1)) if m else None
+
+
+def apply_ksnr_spot_and_vol_rsi_guard(payload, min_vol_ratio=0.5, rsi_hi=75.0, rsi_lo=25.0):
+    """Non-destructive helper: syncs spot across display fields and adds soft Vol/RSI badges."""
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return payload
+
+    out = dict(payload)
+    side = str(out.get("side") or "").upper()
+    dec = int(out.get("decimals") or 2)
+
+    spot = out.get("spot")
+    if isinstance(spot, (int, float)):
+        spot_fmt = f"${float(spot):,.{dec}f}"
+        why_lines = out.get("why_lines")
+        if isinstance(why_lines, list) and why_lines:
+            synced_lines = []
+            for line in why_lines:
+                if "Live Spot" in str(line):
+                    line = re.sub(r"Live Spot\s*\$[0-9,]+(?:\.[0-9]+)?", f"Live Spot {spot_fmt}", str(line))
+                synced_lines.append(line)
+            out["why_lines"] = synced_lines
+            out["spot_synced"] = True
+
+    warnings = []
+    vol_ratio = _ksnr_extract_vol_ratio(out)
+    if vol_ratio is not None and vol_ratio < float(min_vol_ratio):
+        warnings.append(f"Low Vol ({vol_ratio:.2f}x < {min_vol_ratio:.2f}x)")
+
+    rsi_val = _ksnr_extract_rsi(out)
+    if rsi_val is not None:
+        if "BUY" in side and rsi_val >= float(rsi_hi):
+            warnings.append(f"HTF/RSI Overbought ({rsi_val:.0f} >= {rsi_hi:.0f})")
+        elif "SELL" in side and rsi_val <= float(rsi_lo):
+            warnings.append(f"HTF/RSI Oversold ({rsi_val:.0f} <= {rsi_lo:.0f})")
+
+    if warnings:
+        out["soft_guard_warnings"] = warnings
+        out["soft_guard_status"] = "WARN"
+        notes = out.get("notes")
+        if isinstance(notes, list):
+            tag = "⚠️ Soft Guard: " + " • ".join(warnings)
+            if tag not in notes:
+                out["notes"] = list(notes) + [tag]
+    else:
+        out["soft_guard_status"] = "OK"
+
     return out
