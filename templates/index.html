@@ -10807,6 +10807,33 @@
   document.addEventListener("DOMContentLoaded", ensureBar);
 })();
 </script>
+<script id="isc-msnr-chip-script">
+(function(){
+  function updateMsnrChip(d){
+    const bar = document.getElementById("iscUiBar");
+    if (!bar || !d) return;
+    let chip = document.getElementById("iscMsnrChip");
+    if (!chip) {
+      chip = document.createElement("span");
+      chip.id = "iscMsnrChip";
+      chip.className = "isc-badge isc-ready";
+      bar.appendChild(chip);
+    }
+    const list = [];
+    const poi = d.poi_msnr_context || {};
+    if (Array.isArray(poi.active_patterns)) list.push(...poi.active_patterns);
+    const rbs = d.rbs_sbr_context || {};
+    if (rbs.detected && rbs.type) list.push(rbs.type);
+    chip.textContent = list.length ? ("MSNR: " + list.join(" • ")) : "MSNR: NONE";
+  }
+  const prevRender = window.renderIscCautionBadge;
+  window.renderIscCautionBadge = function(d){
+    if (typeof prevRender === "function") prevRender(d);
+    updateMsnrChip(d);
+  };
+})();
+</script>
 </body>
 </html>
+
 
