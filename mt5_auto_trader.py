@@ -53,7 +53,7 @@ MT5_PATH = os.getenv("MT5_PATH", "")
 
 _dry_env = os.getenv("AKAMAI_DRY_RUN", os.getenv("DRY_RUN", "0")).strip().lower()
 DRY_RUN = _dry_env in ("1", "true", "yes", "on")
-ALLOWED_SYMBOLS = ["XAUUSD", "BTCUSD"]
+ALLOWED_SYMBOLS = ["BTCUSD"]
 
 SYMBOL_CONFIG = {
     "XAUUSD": {
@@ -797,3 +797,231 @@ def execute_strict_limit_from_api(mt5_mod, payload: dict, symbol: str, lot: floa
         "retcode": retcode,
         "request": request,
     }
+
+
+def build_limit_pending_request(mt5_mod, symbol: str, lot: float, magic: int, spec: dict, ttl_minutes: int = 120):
+    exp_dt = datetime.now(timezone.utc) + timedelta(minutes=max(15, int(ttl_minutes)))
+    return {
+        "action": mt5_mod.TRADE_ACTION_PENDING,
+        "symbol": symbol,
+        "volume": float(lot),
+        "type": spec["mt5_type"],
+        "price": spec["price"],
+        "sl": spec["sl"],
+        "tp": spec["tp"],
+        "magic": int(magic),
+        "comment": f"KSNR_{spec['order_type']}",
+        "expiration": int(exp_dt.timestamp()),
+        "type_time": mt5_mod.ORDER_TIME_SPECIFIED,
+        "type_filling": mt5_mod.ORDER_FILLING_RETURN,
+    }
+
+
+import json as _json
+import time as _time
+
+GLOBAL_MAX = 2
+_DEDUPE_CACHE_FILE = Path("pending_dedupe_guard.json")
+
+def _load_dedupe_cache() -> dict:
+    if not _DEDUPE_CACHE_FILE.exists():
+        return {}
+    try:
+        data = _json.loads(_DEDUPE_CACHE_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+def _save_dedupe_cache(cache: dict) -> None:
+    try:
+        _DEDUPE_CACHE_FILE.write_text(_json.dumps(cache, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+def check_pending_anti_duplicate(
+    mt5_mod,
+    symbol: str,
+    order_type: str,
+    price: float,
+    sl: float,
+    tp: float,
+    magic: int = 20261214,
+    signal_id: str = "",
+    global_max: int = GLOBAL_MAX,
+    cooldown_sec: int = 900,
+    zone_tol: float | None = None,
+):
+    sym_u = (symbol or "").upper()
+    ord_u = (order_type or "").upper()
+    now = _time.time()
+
+    # 1) Count open positions + pending orders for this magic
+    positions = mt5_mod.positions_get() or ()
+    orders = mt5_mod.orders_get() or ()
+
+    magic_pos = [x for x in positions if getattr(x, "magic", None) == int(magic)]
+    magic_ord = [x for x in orders if getattr(x, "magic", None) == int(magic)]
+    total_magic_exposure = len(magic_pos) + len(magic_ord)
+
+    if total_magic_exposure >= int(global_max):
+        return False, f"BLOCKED_GLOBAL_MAX({total_magic_exposure}/{global_max})"
+
+    # 2) Same-symbol & near-price pending overlap guard
+    if zone_tol is None:
+        zone_tol = 120.0 if "BTC" in sym_u else 3.5
+
+    for o in magic_ord:
+        if str(getattr(o, "symbol", "")).upper() == sym_u:
+            o_price = float(getattr(o, "price_open", 0.0) or 0.0)
+            if abs(o_price - float(price)) <= float(zone_tol):
+                return False, f"BLOCKED_NEAR_PENDING_ORDER(ticket={getattr(o, 'ticket', None)},px={o_price})"
+
+    # 3) Persistent signal fingerprint + cooldown
+    fp = f"{sym_u}|{ord_u}|{round(float(price), 2)}|{round(float(sl), 2)}|{round(float(tp), 2)}|{signal_id or 'NO_ID'}"
+    cache = _load_dedupe_cache()
+    # prune expired entries
+    cache = {k: v for k, v in cache.items() if (now - float(v)) < max(cooldown_sec * 4, 3600)}
+
+    last_ts = cache.get(fp)
+    if last_ts is not None and (now - float(last_ts)) < float(cooldown_sec):
+        rem = int(float(cooldown_sec) - (now - float(last_ts)))
+        return False, f"BLOCKED_DUPLICATE_SIGNAL_COOLDOWN({rem}s_left)"
+
+    return True, "OK"
+
+def mark_pending_fingerprint(
+    symbol: str,
+    order_type: str,
+    price: float,
+    sl: float,
+    tp: float,
+    signal_id: str = "",
+) -> None:
+    sym_u = (symbol or "").upper()
+    ord_u = (order_type or "").upper()
+    fp = f"{sym_u}|{ord_u}|{round(float(price), 2)}|{round(float(sl), 2)}|{round(float(tp), 2)}|{signal_id or 'NO_ID'}"
+    cache = _load_dedupe_cache()
+    cache[fp] = _time.time()
+    _save_dedupe_cache(cache)
+
+
+def execute_normal_signal_from_api(
+    mt5_mod,
+    payload: dict,
+    symbol: str,
+    lot: float,
+    magic: int = 20261214,
+    allow_market_fallback: bool = True,
+    max_drift_pts: float | None = None,
+    dry_run: bool = False,
+):
+    if not is_btc_only_symbol(symbol):
+        return {"sent": False, "status": "BLOCKED", "reason": "BTC_ONLY_MODE"}
+    side = str(payload.get("side") or "").upper()
+    if side not in ("BUY", "SELL"):
+        return {"sent": False, "status": "BLOCKED", "reason": f"SIDE_{side or 'WAIT'}"}
+
+    ok_dup, dup_reason = check_pending_anti_duplicate(
+        mt5_mod=mt5_mod,
+        symbol=symbol,
+        order_type=side,
+        price=float(payload.get("entry") or payload.get("entry_mid") or 0.0),
+        sl=float(payload.get("sl") or 0.0),
+        tp=float(payload.get("tp2") or payload.get("tp3") or payload.get("tp1") or 0.0),
+        magic=magic,
+        signal_id=str(payload.get("signal_id") or payload.get("id") or ""),
+    )
+    if not ok_dup:
+        return {"sent": False, "status": "BLOCKED", "reason": dup_reason}
+
+    info = mt5_mod.symbol_info(symbol)
+    tick = mt5_mod.symbol_info_tick(symbol)
+    if info is None or tick is None:
+        return {"sent": False, "status": "BLOCKED", "reason": "SYMBOL_INFO_OR_TICK_MISSING"}
+
+    point = float(info.point or 0.0)
+    fill_price = float(tick.ask) if side == "BUY" else float(tick.bid)
+    mt5_type = mt5_mod.ORDER_TYPE_BUY if side == "BUY" else mt5_mod.ORDER_TYPE_SELL
+
+    entry_ref = payload.get("entry_mid")
+    if entry_ref is None:
+        entry_ref = payload.get("entry")
+    if isinstance(entry_ref, (int, float)) and float(entry_ref) > 0 and point > 0:
+        drift = abs(fill_price - float(entry_ref)) / point
+        cap = max_drift_pts if max_drift_pts is not None else (8000.0 if "BTC" in symbol.upper() else 1200.0)
+        if drift > cap and not allow_market_fallback:
+            return {"sent": False, "status": "BLOCKED", "reason": f"DRIFT_TOO_HIGH({drift:.0f}>{cap:.0f})"}
+
+    sl = payload.get("sl")
+    tp_candidates = [payload.get("tp2"), payload.get("tp3"), payload.get("tp1")]
+    tp = None
+    for cand in tp_candidates:
+        if isinstance(cand, (int, float)) and float(cand) > 0:
+            c = float(cand)
+            if side == "BUY" and c > fill_price:
+                tp = c
+                break
+            if side == "SELL" and c < fill_price:
+                tp = c
+                break
+
+    sl_val = float(sl) if isinstance(sl, (int, float)) and float(sl) > 0 else 0.0
+    if side == "BUY" and sl_val >= fill_price:
+        sl_val = 0.0
+    if side == "SELL" and sl_val > 0 and sl_val <= fill_price:
+        sl_val = 0.0
+
+    request = {
+        "action": mt5_mod.TRADE_ACTION_DEAL,
+        "symbol": symbol,
+        "volume": float(lot),
+        "type": mt5_type,
+        "price": round(fill_price, info.digits),
+        "sl": round(sl_val, info.digits) if sl_val > 0 else 0.0,
+        "tp": round(tp, info.digits) if tp is not None else 0.0,
+        "magic": int(magic),
+        "comment": f"KSNR_MKT_{side}",
+        "type_time": mt5_mod.ORDER_TIME_GTC,
+        "type_filling": mt5_mod.ORDER_FILLING_IOC,
+    }
+
+    if dry_run:
+        return {"sent": False, "status": "DRY_RUN_READY", "request": request}
+
+    res = mt5_mod.order_send(request)
+    retcode = getattr(res, "retcode", None)
+    sent = retcode == mt5_mod.TRADE_RETCODE_DONE
+    if sent:
+        mark_pending_fingerprint(
+            symbol=symbol,
+            order_type=side,
+            price=request["price"],
+            sl=request["sl"],
+            tp=request["tp"],
+            signal_id=str(payload.get("signal_id") or payload.get("id") or ""),
+        )
+    return {
+        "sent": sent,
+        "status": "SENT" if sent else "REJECTED",
+        "retcode": retcode,
+        "request": request,
+    }
+
+
+def validate_symbol_price_sanity(mt5_mod, symbol: str, payload: dict) -> tuple[bool, str]:
+    sym = (symbol or "").upper()
+    tick = mt5_mod.symbol_info_tick(symbol)
+    if tick is None:
+        return False, "TICK_MISSING"
+    ref_px = float(getattr(tick, "ask", 0.0) or getattr(tick, "bid", 0.0) or 0.0)
+    if ref_px <= 0:
+        return False, "REF_PRICE_INVALID"
+
+    plan = payload.get("unified_limit_plan") if isinstance(payload.get("unified_limit_plan"), dict) else {}
+    for k in ("entry_mid", "entry", "sl", "tp_primary", "tp1", "tp2", "tp3"):
+        val = plan.get(k, payload.get(k))
+        if isinstance(val, (int, float)) and float(val) > 0:
+            ratio = float(val) / ref_px
+            if ratio < 0.5 or ratio > 1.5:
+                return False, f"SYMBOL_PRICE_MISMATCH({sym}:{k}={val},ref={ref_px})"
+    return True, "OK"

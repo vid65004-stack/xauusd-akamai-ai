@@ -2915,3 +2915,23 @@ def _finalize_ksnr_limit_quality(payload, candles=None):
         out["limit_quality_error"] = f"{type(exc).__name__}: {exc}"
     return out
 
+
+
+# === AUTO_SYMBOL_CACHE_ISOLATION ===
+_KSNR_SYMBOL_CACHE = {}
+
+def ksnr_cache_get(symbol: str, tf: str, ttl_sec: int = 20):
+    import time as _t
+    key = f"{(symbol or '').upper()}|{(tf or 'M15').upper()}"
+    item = _KSNR_SYMBOL_CACHE.get(key)
+    if not item:
+        return None
+    ts, data = item
+    if (_t.time() - ts) > ttl_sec:
+        return None
+    return data
+
+def ksnr_cache_set(symbol: str, tf: str, data: dict):
+    import time as _t
+    key = f"{(symbol or '').upper()}|{(tf or 'M15').upper()}"
+    _KSNR_SYMBOL_CACHE[key] = (_t.time(), data)
