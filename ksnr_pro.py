@@ -1431,6 +1431,8 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         sym = _resolve_mt5_symbol(state, lock, broker_symbols)
         res = _compute_ksnr(sym, tf_label=tf, mode=mode, strategy=strategy, strong_only=strong_only)
         res = _lock_limit_only(res, sym, tf)
+        if '_finalize_ksnr_limit_quality' in globals():
+            res = _finalize_ksnr_limit_quality(res)
         return jsonify(_apply_pro_ksnr_guard(res, sym, tf))
 
     _ac_pro_limit_lock = {}
