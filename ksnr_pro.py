@@ -2652,7 +2652,6 @@ def _finalize_ksnr_limit_quality(payload, candles=None):
         for fn_name in (
             "apply_signal_2x_quality",
             "apply_msnr_limit_confluence",
-            "enforce_quality_limit_only",
             "apply_symbol_limit_policy",
             "filter_good_limit_setup_only",
         ):
@@ -2663,11 +2662,12 @@ def _finalize_ksnr_limit_quality(payload, candles=None):
                 except TypeError:
                     out = fn(out)
         ev = getattr(s2q, "evaluate_limit_quality", None)
-        if callable(ev) and "limit_quality" not in out:
-            try:
-                out["limit_quality"] = ev(out)
-            except Exception:
-                pass
+        if callable(ev):
+            lq = ev(out)
+            if isinstance(lq, dict):
+                prev = dict(out.get("limit_quality") or {})
+                prev.update(lq)
+                out["limit_quality"] = prev
         out.pop("limit_quality_error", None)
     except Exception as exc:
         out["limit_quality_error"] = f"{type(exc).__name__}: {exc}"
