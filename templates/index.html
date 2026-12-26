@@ -3756,7 +3756,8 @@
 <style id="hide-aplus-banner">
   [class*="aplus"], [id*="aplus"],
   [class*="CAUTION"], [data-aplus-banner],
-  .aplus-warning, .aplus-lock-banner {
+  .aplus-warning, .aplus-lock-banner,
+  .caution-badge, .mtf-caution, [data-caution] {
     display: none !important;
   }
 </style>
@@ -10840,8 +10841,25 @@
   };
 })();
 </script>
+<script id="hideCautionTextBadges">
+(function () {
+  function hideCaution() {
+    const nodes = document.querySelectorAll("span, div, button, a, p");
+    nodes.forEach((el) => {
+      if (el.closest("label") || el.querySelector("input[type='checkbox']")) return;
+      const t = (el.textContent || "").trim();
+      if (t.includes("CAUTION") && t.includes("MTF Misaligned") && t.length < 120) {
+        el.style.setProperty("display", "none", "important");
+      }
+    });
+  }
+  hideCaution();
+  new MutationObserver(hideCaution).observe(document.documentElement, { childList: true, subtree: true });
+})();
+</script>
 </body>
 </html>
+
 
 
 
