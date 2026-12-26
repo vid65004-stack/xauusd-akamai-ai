@@ -10749,7 +10749,7 @@
     bar.id = "iscUiBar";
     bar.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:8px 0;";
     bar.innerHTML =
-      '<span id="iscCautionBadge" class="isc-badge isc-caution" style="display:none;"></span>' +
+      '<span id="iscCautionBadge" class="isc-badge isc-caution" style="display:none !important;" style="display:none;"></span>' +
       '<label class="isc-toggle"><input type="checkbox" id="iscAPlusOnlyToggle"><span class="isc-slider"></span><span>A+ Only (ISC ≥ 4/5 & MTF)</span></label>' +
       '<div id="iscFilteredNotice" style="display:none;width:100%;padding:10px 12px;border-radius:10px;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.4);color:#fbbf24;font-size:13px;"></div>';
 
@@ -10786,7 +10786,7 @@
     }
   }
 
-  window.renderIscCautionBadge = function(payload){
+  window.renderIscCautionBadge = function(payload) { const badge = document.getElementById("iscCautionBadge"); if (badge) badge.style.setProperty("display","none","important"); return;
     ensureBar();
     lastPayload = payload || lastPayload;
     const badge = document.getElementById("iscCautionBadge");
@@ -10859,6 +10859,7 @@
 </script>
 </body>
 </html>
+
 
 
 
