@@ -1,4 +1,4 @@
-"""
+﻿"""
 Additive K-SNR Auto Signal Blueprint (/api/ksnr_signal) for AKAMAI AI SIGNAL.
 - Upgraded A+ Sniper Setup Filter (Strong Only ON by default):
   - Checks real EMA(9)/EMA(21), RSI(14), Tick Volume Ratio, Anti-Chase distance, and H1 Higher-Timeframe Bias.
@@ -1556,7 +1556,9 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
 
     # === ADD-ONLY HOOK: Normalize XAUUSD R:R + SMC/ICT + QM + POI MSNR + ISC 1.0 + H4/H1 + Risk Mgmt + V3.0 ULTRA + Spot/Vol/RSI guard ===
     @bp.after_request
-    def _ksnr_after_request_rr_guard(response):
+    
+from signal_2x_quality import apply_signal_2x_quality
+def _ksnr_after_request_rr_guard(response):
         try:
             path = request.path or ""
             if not path.endswith(("/api/ksnr_signal", "/api/analyze_charts_pro", "/api/chart_analyzer_pro")):
@@ -1580,6 +1582,8 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
                     fixed = apply_qm_to_signal(fixed, candles, digits=int(fixed.get("decimals") or 2))
                 if candles and "poi_msnr_context" not in fixed:
                     fixed = apply_poi_msnr_to_signal(fixed, candles, digits=int(fixed.get("decimals") or 2))
+                if "signal_2x_quality" not in fixed:
+                    fixed = apply_signal_2x_quality(fixed, candles=candles)
                 if candles and "isc_lit_qt_context" not in fixed:
                     fixed = apply_isc_lit_qt_to_signal(fixed, candles, digits=int(fixed.get("decimals") or 2))
                 if "isc_1_0_summary" not in fixed:

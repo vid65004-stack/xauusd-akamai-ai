@@ -1,0 +1,266 @@
+﻿import datetime
+from typing import Any, Dict, List, Optional
+
+
+def _to_float(val: Any, default: Optional[float] = None) -> Optional[float]:
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _calc_atr_simple(candles: List[Dict[str, Any]], period: int = 14) -> float:
+    if not candles or len(candles) < 2:
+        return 0.0
+    trs: List[float] = []
+    for i in range(1, len(candles)):
+        h = _to_float(candles[i].get("high"), 0.0) or 0.0
+        l = _to_float(candles[i].get("low"), 0.0) or 0.0
+        prev_c = _to_float(candles[i - 1].get("close"), l) or l
+        tr = max(h - l, abs(h - prev_c), abs(l - prev_c))
+        trs.append(tr)
+    window = trs[-period:] if len(trs) >= period else trs
+    return sum(window) / max(len(window), 1)
+
+
+def get_ict_killzone_status(now_utc: Optional[datetime.datetime] = None) -> Dict[str, Any]:
+    tz_ict = datetime.timezone(datetime.timedelta(hours=7))
+    now_ict = (
+        now_utc.astimezone(tz_ict)
+        if now_utc is not None
+        else datetime.datetime.now(tz_ict)
+    )
+    mins = now_ict.hour * 60 + now_ict.minute
+    is_weekend = now_ict.weekday() >= 5
+    is_dead_rollover = (4 * 60) <= mins < (6 * 60)
+    is_london_kz = (14 * 60) <= mins < (17 * 60)
+    is_ny_kz = (19 * 60 + 30) <= mins < (23 * 60)
+    in_killzone = (not is_weekend) and (not is_dead_rollover) and (is_london_kz or is_ny_kz)
+
+    session = "WEEKEND" if is_weekend else (
+        "DEAD_ROLLOVER" if is_dead_rollover else (
+            "LONDON_KZ" if is_london_kz else (
+                "NY_KZ" if is_ny_kz else "OFF_KZ"
+            )
+        )
+    )
+    return {
+        "session": session,
+        "in_killzone": in_killzone,
+        "is_weekend": is_weekend,
+        "is_dead_rollover": is_dead_rollover,
+        "now_ict": now_ict.strftime("%Y-%m-%d %H:%M:%S ICT"),
+    }
+
+
+def detect_rbs_sbr_pattern(
+    candles: Optional[List[Dict[str, Any]]],
+    side_hint: str = "",
+    digits: int = 2,
+) -> Dict[str, Any]:
+    out: Dict[str, Any] = {
+        "detected": False,
+        "type": "NONE",
+        "bias": "NEUTRAL",
+        "flip_level": None,
+        "retested": False,
+        "aligned_with_side": None,
+    }
+    if not candles or len(candles) < 20:
+        return out
+
+    bars = candles[-24:]
+    highs = [_to_float(c.get("high"), 0.0) or 0.0 for c in bars]
+    lows = [_to_float(c.get("low"), 0.0) or 0.0 for c in bars]
+    closes = [_to_float(c.get("close"), 0.0) or 0.0 for c in bars]
+
+    atr = max(_calc_atr_simple(bars, 14), 1e-6)
+    tol = max(atr * 0.35, (10 ** (-digits)) * 15)
+
+    prior_sup = min(lows[:-8])
+    broke_down = any(closes[i] < prior_sup for i in range(len(bars) - 8, len(bars) - 1))
+    if broke_down and abs(highs[-1] - prior_sup) <= tol and closes[-1] < prior_sup:
+        out.update({
+            "detected": True,
+            "type": "SBR_RESISTANCE_FLIP",
+            "bias": "BEARISH",
+            "flip_level": round(prior_sup, digits),
+            "retested": True,
+        })
+
+    if not out["detected"]:
+        prior_res = max(highs[:-8])
+        broke_up = any(closes[i] > prior_res for i in range(len(bars) - 8, len(bars) - 1))
+        if broke_up and abs(lows[-1] - prior_res) <= tol and closes[-1] > prior_res:
+            out.update({
+                "detected": True,
+                "type": "RBS_SUPPORT_FLIP",
+                "bias": "BULLISH",
+                "flip_level": round(prior_res, digits),
+                "retested": True,
+            })
+
+    side_u = str(side_hint or "").upper()
+    if out["detected"] and ("BUY" in side_u or "SELL" in side_u):
+        want = "BULLISH" if "BUY" in side_u else "BEARISH"
+        out["aligned_with_side"] = (out["bias"] == want)
+    return out
+
+
+def _extract_vol_ratio(payload: Dict[str, Any]) -> Optional[float]:
+    for key in ("vol_ratio", "volume_ratio"):
+        v = _to_float(payload.get(key))
+        if v is not None:
+            return v
+    notes_txt = " ".join(str(x) for x in (payload.get("notes") or []))
+    why_txt = " ".join(str(x) for x in (payload.get("why_lines") or []))
+    blob = f"{payload.get('why') or ''} {payload.get('note') or ''} {notes_txt} {why_txt}"
+    for tok in blob.replace("|", " ").replace("(", " ").replace(")", " ").split():
+        if tok.lower().endswith("x"):
+            val = _to_float(tok[:-1])
+            if val is not None and 0.0 < val < 50.0:
+                return val
+    return None
+
+
+def _has_valid_sl_tp(side_u: str, payload: Dict[str, Any]) -> bool:
+    entry = _to_float(payload.get("entry")) or _to_float(payload.get("spot"))
+    sl = _to_float(payload.get("sl"))
+    tp = _to_float(payload.get("tp1")) or _to_float(payload.get("tp"))
+    if entry is None or sl is None or tp is None:
+        return False
+    if "BUY" in side_u:
+        return sl < entry < tp
+    if "SELL" in side_u:
+        return tp < entry < sl
+    return False
+
+
+def build_signal_2x_quality(
+    payload: Dict[str, Any],
+    candles: Optional[List[Dict[str, Any]]] = None,
+    min_vol_ratio: float = 0.50,
+) -> Dict[str, Any]:
+    if not isinstance(payload, dict):
+        return {
+            "score_2x": 0, "max_score_2x": 10, "tier_2x": "WAIT",
+            "passed_2x": False, "reasons": [], "blockers": ["INVALID_PAYLOAD"],
+        }
+
+    side_u = str(payload.get("side") or payload.get("signal") or "WAIT").upper()
+    if "BUY" not in side_u and "SELL" not in side_u:
+        return {
+            "score_2x": 0, "max_score_2x": 10, "tier_2x": "WAIT",
+            "passed_2x": False, "reasons": [], "blockers": ["WAIT_SIDE"],
+        }
+
+    isc = payload.get("isc_1_0_summary") if isinstance(payload.get("isc_1_0_summary"), dict) else {}
+    mtf = payload.get("mtf_context") if isinstance(payload.get("mtf_context"), dict) else {}
+    smc = payload.get("smc_ict") if isinstance(payload.get("smc_ict"), dict) else {}
+    poi = payload.get("poi_msnr_context") if isinstance(payload.get("poi_msnr_context"), dict) else {}
+    rbs = payload.get("rbs_sbr_context") if isinstance(payload.get("rbs_sbr_context"), dict) else {}
+    if not rbs and candles:
+        digits = int(_to_float(payload.get("decimals"), 2) or 2)
+        rbs = detect_rbs_sbr_pattern(candles, side_hint=side_u, digits=digits)
+
+    kz = get_ict_killzone_status()
+    vol_ratio = _extract_vol_ratio(payload)
+    notes_txt = " ".join(str(x) for x in (payload.get("notes") or []))
+
+    score = 0
+    reasons: List[str] = []
+    blockers: List[str] = []
+
+    passed_isc = int(_to_float(isc.get("passed_count"), 0) or 0)
+    if passed_isc >= 4:
+        score += 2
+        reasons.append(f"ISC {passed_isc}/5")
+    else:
+        blockers.append(f"ISC_{passed_isc}/5")
+
+    aligned = mtf.get("aligned_with_side")
+    if aligned is True:
+        score += 2
+        reasons.append("MTF Aligned")
+    elif aligned is False:
+        blockers.append("MTF_MISALIGNED")
+
+    smc_score = int(_to_float(smc.get("score"), 0) or 0)
+    if smc_score >= 3:
+        score += 1
+        reasons.append(f"SMC {smc_score}/5")
+
+    if smc.get("liquidity_sweep") is True:
+        score += 1
+        reasons.append("Sweep")
+
+    if poi.get("aligned_with_side") is True or rbs.get("aligned_with_side") is True:
+        score += 1
+        reasons.append("MSNR Aligned")
+
+    if vol_ratio is not None and vol_ratio >= min_vol_ratio:
+        score += 1
+        reasons.append(f"Vol {vol_ratio:.2f}x")
+    elif vol_ratio is not None:
+        blockers.append(f"LOW_VOL_{vol_ratio:.2f}x")
+
+    if kz["in_killzone"]:
+        score += 1
+        reasons.append(kz["session"])
+    else:
+        blockers.append(kz["session"])
+
+    guard_status = str(payload.get("soft_guard_status") or "").upper()
+    has_conflict = "Order Flow Conflict" in notes_txt
+    if guard_status == "OK" and not has_conflict and _has_valid_sl_tp(side_u, payload):
+        score += 1
+        reasons.append("Guard+RR OK")
+    else:
+        if has_conflict:
+            blockers.append("ORDER_FLOW_CONFLICT")
+        if not _has_valid_sl_tp(side_u, payload):
+            blockers.append("SL_TP_DIRECTION")
+
+    if score >= 7 and "MTF_MISALIGNED" not in blockers and "SL_TP_DIRECTION" not in blockers:
+        tier = "2X_A_PLUS"
+    elif score >= 5:
+        tier = "2X_SOLID"
+    else:
+        tier = "2X_WEAK"
+
+    return {
+        "score_2x": score,
+        "max_score_2x": 10,
+        "tier_2x": tier,
+        "passed_2x": tier == "2X_A_PLUS",
+        "session": kz["session"],
+        "vol_ratio": vol_ratio,
+        "reasons": reasons,
+        "blockers": blockers,
+    }
+
+
+def apply_signal_2x_quality(
+    payload: Dict[str, Any],
+    candles: Optional[List[Dict[str, Any]]] = None,
+    min_vol_ratio: float = 0.50,
+) -> Dict[str, Any]:
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return payload
+    out = dict(payload)
+    side_u = str(out.get("side") or out.get("signal") or "").upper()
+    if candles and not out.get("rbs_sbr_context"):
+        digits = int(_to_float(out.get("decimals"), 2) or 2)
+        out["rbs_sbr_context"] = detect_rbs_sbr_pattern(candles, side_hint=side_u, digits=digits)
+
+    q = build_signal_2x_quality(out, candles=candles, min_vol_ratio=min_vol_ratio)
+    out["signal_2x_quality"] = q
+
+    notes = out.get("notes")
+    if isinstance(notes, list):
+        tag = f"⚡ 2X Quality: {q['score_2x']}/{q['max_score_2x']} ({q['tier_2x']})"
+        if tag not in notes:
+            out["notes"] = list(notes) + [tag]
+    return out
