@@ -2648,20 +2648,28 @@ def _finalize_ksnr_limit_quality(payload, candles=None):
     out = dict(payload)
     out.pop("_apply_limit_quality_hook", None)
     try:
-        from signal_2x_quality import (
-            apply_signal_2x_quality,
-            apply_msnr_limit_confluence,
-            evaluate_limit_quality,
-            enforce_quality_limit_only,
-            apply_symbol_limit_policy,
-            filter_good_limit_setup_only,
-        )
-        out = apply_signal_2x_quality(out, candles=candles)
-        out = apply_msnr_limit_confluence(out, candles=candles)
-        out["limit_quality"] = evaluate_limit_quality(out)
-        out = enforce_quality_limit_only(out, downgrade_to_wait=True)
-        out = apply_symbol_limit_policy(out)
-        out = filter_good_limit_setup_only(out)
+        import signal_2x_quality as s2q
+        for fn_name in (
+            "apply_signal_2x_quality",
+            "apply_msnr_limit_confluence",
+            "enforce_quality_limit_only",
+            "apply_symbol_limit_policy",
+            "filter_good_limit_setup_only",
+        ):
+            fn = getattr(s2q, fn_name, None)
+            if callable(fn):
+                try:
+                    out = fn(out, candles=candles)
+                except TypeError:
+                    out = fn(out)
+        ev = getattr(s2q, "evaluate_limit_quality", None)
+        if callable(ev) and "limit_quality" not in out:
+            try:
+                out["limit_quality"] = ev(out)
+            except Exception:
+                pass
+        out.pop("limit_quality_error", None)
     except Exception as exc:
-        out["limit_quality_error"] = str(exc)
+        out["limit_quality_error"] = f"{type(exc).__name__}: {exc}"
     return out
+
