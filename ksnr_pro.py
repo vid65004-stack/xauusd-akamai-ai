@@ -2652,6 +2652,11 @@ def _extract_mtf_aligned(payload: dict) -> bool:
             return True
         if status in ("MISALIGNED", "FALSE", "NO", "CONFLICT"):
             return False
+        h1 = str(mtf.get("h1_bias") or mtf.get("h1") or "").upper()
+        h4 = str(mtf.get("h4_bias") or mtf.get("h4") or "").upper()
+        side = str(payload.get("side") or "").upper()
+        if side in ("BUY", "SELL") and h1 and h4 and h1 == h4 and side in h1:
+            return True
     if isinstance(payload.get("mtf_aligned"), bool):
         return payload["mtf_aligned"]
     return False
@@ -2668,95 +2673,80 @@ def _guard_passed(payload: dict) -> bool:
     return True
 
 
-def _blob_text(payload: dict) -> str:
-    parts = []
-    for k in ("summary", "reason", "analysis", "notes", "narrative", "setup_status"):
-        v = payload.get(k)
-        if isinstance(v, str):
-            parts.append(v)
-    for k in ("smc_context", "smc_ict", "ict_context", "ict", "crt_context", "qt_context"):
-        v = payload.get(k)
-        if isinstance(v, dict):
-            parts.append(str(v))
-    return " ".join(parts).upper()
+def _extract_msnr_patterns(payload: dict) -> list[str]:
+    found = []
+    msnr = payload.get("msnr_limit_confluence") or {}
+    if isinstance(msnr, dict):
+        found.extend(msnr.get("matched") or [])
+    poi = payload.get("poi_msnr_context") or {}
+    if isinstance(poi, dict):
+        found.extend(poi.get("active_patterns") or [])
+        found.extend(poi.get("matched") or [])
+    s2q = payload.get("signal_2x_quality") or {}
+    if isinstance(s2q, dict):
+        found.extend(s2q.get("msnr_patterns") or [])
+    return sorted({str(x).strip().upper() for x in found if str(x).strip()})
 
 
-def _analyze_smc(payload: dict, side: str, blob: str) -> tuple[float, str]:
-    smc = payload.get("smc_context") or payload.get("smc_ict") or {}
+def _analyze_smc(payload: dict, side: str) -> tuple[float, str]:
+    smc = payload.get("smc_ict") or payload.get("smc_context") or {}
     bias = "NEUTRAL"
     pts = 0.0
     if isinstance(smc, dict):
-        if isinstance(smc.get("score"), (int, float)):
-            pts = min(12.0, max(0.0, (float(smc["score"]) / 5.0) * 12.0))
-        struct = str(smc.get("structure") or smc.get("bias") or "").upper()
-        if "BULL" in struct or "BOS_UP" in struct:
+        raw_bias = str(smc.get("bias") or smc.get("structure") or smc.get("trend") or "").upper()
+        if "BULL" in raw_bias or "BUY" in raw_bias or "UP" in raw_bias:
             bias = "BUY"
-        elif "BEAR" in struct or "BOS_DOWN" in struct:
+        elif "BEAR" in raw_bias or "SELL" in raw_bias or "DOWN" in raw_bias:
             bias = "SELL"
-        if pts == 0.0:
+        if isinstance(smc.get("score"), (int, float)):
+            pts = min(18.0, max(0.0, (float(smc["score"]) / 5.0) * 18.0))
+        else:
             if bias == side and side in ("BUY", "SELL"):
+                pts += 8.0
+            if bool(smc.get("sweep") or smc.get("idm_sweep") or smc.get("liquidity_sweep")):
                 pts += 5.0
-            if bool(smc.get("sweep") or smc.get("idm_sweep")):
-                pts += 4.0
-            if str(smc.get("zone") or "").upper() in ("DISCOUNT", "PREMIUM_CONFIRMED", "POI", "DEMAND", "SUPPLY"):
-                pts += 3.0
-    if pts == 0.0 and side in ("BUY", "SELL"):
-        if "IDM_SWEEP" in blob or "SWEEP" in blob:
-            pts += 4.0
-        if ("BULLISH" in blob and side == "BUY") or ("BEARISH" in blob and side == "SELL"):
-            bias = side
-            pts += 5.0
-    return min(12.0, round(pts, 1)), bias
+            if str(smc.get("zone") or smc.get("poi_type") or "").upper() in ("DISCOUNT", "PREMIUM_CONFIRMED", "POI", "DEMAND", "SUPPLY"):
+                pts += 5.0
+    return min(18.0, round(pts, 1)), bias
 
 
-def _analyze_ict(payload: dict, side: str, blob: str) -> tuple[float, str]:
-    ict = payload.get("ict_context") or payload.get("ict") or {}
+def _analyze_ict(payload: dict, side: str) -> tuple[float, str]:
+    ict = payload.get("ict_context") or payload.get("smc_ict") or payload.get("ict") or {}
     bias = "NEUTRAL"
     pts = 0.0
     if isinstance(ict, dict):
-        if isinstance(ict.get("score"), (int, float)):
-            pts = min(12.0, max(0.0, float(ict["score"])))
-        b = str(ict.get("bias") or ict.get("direction") or "").upper()
-        if "BULL" in b:
+        raw_bias = str(ict.get("bias") or ict.get("direction") or "").upper()
+        if "BULL" in raw_bias or "BUY" in raw_bias:
             bias = "BUY"
-        elif "BEAR" in b:
+        elif "BEAR" in raw_bias or "SELL" in raw_bias:
             bias = "SELL"
-        if pts == 0.0:
+        if isinstance(ict.get("ict_score"), (int, float)):
+            pts = min(14.0, max(0.0, float(ict["ict_score"])))
+        else:
             if bool(ict.get("fvg") or ict.get("ifvg") or ict.get("has_fvg")):
-                pts += 5.0
+                pts += 6.0
             if bool(ict.get("killzone") or ict.get("in_killzone")):
                 pts += 4.0
             if bool(ict.get("ote") or ict.get("displacement")):
-                pts += 3.0
-    if pts == 0.0 and side in ("BUY", "SELL"):
-        if "FVG" in blob:
-            pts += 5.0
-        if "KILLZONE" in blob:
-            pts += 4.0
-    return min(12.0, round(pts, 1)), bias
+                pts += 4.0
+    return min(14.0, round(pts, 1)), bias
 
 
-def _analyze_crt(payload: dict, side: str, blob: str) -> tuple[float, str]:
+def _analyze_crt_light(payload: dict, side: str) -> tuple[float, str]:
     crt = payload.get("crt_context") or payload.get("qt_context") or {}
     bias = "NEUTRAL"
     pts = 0.0
     if isinstance(crt, dict):
-        if isinstance(crt.get("score"), (int, float)):
-            pts = min(8.0, max(0.0, float(crt["score"])))
         phase = str(crt.get("phase") or crt.get("qt_phase") or "").upper()
         if "BULL" in phase:
             bias = "BUY"
         elif "BEAR" in phase:
             bias = "SELL"
-        if pts == 0.0:
-            if any(k in phase for k in ("Q2", "Q3", "CRT", "MANIPULATION", "REVERSAL", "CONTINUATION")):
-                pts += 5.0
-            if bool(crt.get("sweep") or crt.get("aligned")):
-                pts += 3.0
-    if pts == 0.0 and side in ("BUY", "SELL"):
-        if any(k in blob for k in ("CRT", "Q3", "Q4_CONTINUATION", "Q4_REVERSAL")):
-            pts += 4.0
-    return min(8.0, round(pts, 1)), bias
+        if any(k in phase for k in ("Q2", "Q3", "CRT", "MANIPULATION", "REVERSAL", "CONTINUATION")):
+            pts += 3.0
+        if bool(crt.get("sweep") or crt.get("aligned")):
+            pts += 2.0
+    return min(5.0, round(pts, 1)), bias
 
 
 def build_unified_limit_order(payload: dict) -> dict:
@@ -2769,37 +2759,34 @@ def build_unified_limit_order(payload: dict) -> dict:
     tp2 = out.get("tp2")
     tp3 = out.get("tp3")
 
-    blob = _blob_text(out)
-    msnr = out.get("msnr_limit_confluence") or {}
-    matched = sorted({str(x).upper() for x in (msnr.get("matched") or [])})
+    matched = _extract_msnr_patterns(out)
     s2q = out.get("signal_2x_quality") or {}
 
+    # Core K-SNR / MSNR weights (max 35)
     pattern_weights = {
-        "CLASSIC_A": 10.0,
-        "CLASSIC_V": 10.0,
-        "RBS": 8.0,
-        "SBR": 8.0,
-        "RBS_SBR": 8.0,
-        "QM": 8.0,
-        "OCL": 6.0,
+        "CLASSIC_A": 15.0,
+        "CLASSIC_V": 15.0,
+        "RBS": 12.0,
+        "SBR": 12.0,
+        "RBS_SBR": 12.0,
+        "QM": 12.0,
+        "OCL": 10.0,
     }
-    ksnr_pts = min(20.0, sum(pattern_weights.get(k, 5.0) for k in matched))
+    ksnr_pts = min(35.0, round(sum(pattern_weights.get(k, 8.0) for k in matched), 1))
 
-    smc_pts, smc_bias = _analyze_smc(out, side, blob)
-    ict_pts, ict_bias = _analyze_ict(out, side, blob)
-    crt_pts, crt_bias = _analyze_crt(out, side, blob)
+    smc_pts, smc_bias = _analyze_smc(out, side)
+    ict_pts, ict_bias = _analyze_ict(out, side)
+    crt_pts, crt_bias = _analyze_crt_light(out, side)
 
+    # Light supporting weights
     isc_score = float(out.get("isc_score") or s2q.get("isc_score") or 0)
-    isc_pts = min(13.0, (isc_score / 5.0) * 13.0)
+    isc_pts = min(8.0, round((isc_score / 5.0) * 8.0, 1))
 
     ai_agree = int(out.get("ai_agree") or s2q.get("ai_agree") or s2q.get("agree_count") or 0)
-    ai_pts = min(9.0, (ai_agree / 6.0) * 9.0)
-
-    score_2x = float(s2q.get("score_2x_with_msnr") or s2q.get("score_2x") or 0)
-    s2x_pts = min(8.0, (score_2x / 10.0) * 8.0)
+    ai_pts = min(5.0, round((ai_agree / 6.0) * 5.0, 1))
 
     mtf_aligned = _extract_mtf_aligned(out)
-    mtf_pts = 10.0 if mtf_aligned else 0.0
+    mtf_pts = 15.0 if mtf_aligned else 0.0
 
     guard_ok = _guard_passed(out)
     guard_pts = 4.0 if guard_ok else 0.0
@@ -2820,37 +2807,36 @@ def build_unified_limit_order(payload: dict) -> dict:
     rr_ok = (rr_primary is not None and rr_primary >= 1.5)
     rr_pts = 4.0 if rr_ok else 0.0
 
-    # Directional conflict penalty
-    conflicts = [b for b in (smc_bias, ict_bias, crt_bias) if b in ("BUY", "SELL") and side in ("BUY", "SELL") and b != side]
-    conflict_penalty = min(15.0, len(conflicts) * 7.5)
+    # Directional conflicts from SMC / ICT only (CRT is light and non-veto)
+    conflicts = [b for b in (smc_bias, ict_bias) if b in ("BUY", "SELL") and side in ("BUY", "SELL") and b != side]
+    conflict_penalty = min(12.0, len(conflicts) * 6.0)
 
     total_score = round(
-        max(0.0, ksnr_pts + smc_pts + ict_pts + crt_pts + isc_pts + ai_pts + s2x_pts + mtf_pts + guard_pts + rr_pts - conflict_penalty),
+        max(0.0, ksnr_pts + smc_pts + ict_pts + crt_pts + isc_pts + ai_pts + mtf_pts + guard_pts + rr_pts - conflict_penalty),
         1,
     )
 
-    layers_aligned = sum([
-        1 if len(matched) >= 1 else 0,
+    confirmations = sum([
         1 if (smc_pts >= 5.0 and smc_bias in ("NEUTRAL", side)) else 0,
-        1 if (ict_pts >= 5.0 and ict_bias in ("NEUTRAL", side)) else 0,
-        1 if (crt_pts >= 4.0 and crt_bias in ("NEUTRAL", side)) else 0,
+        1 if (ict_pts >= 4.0 and ict_bias in ("NEUTRAL", side)) else 0,
         1 if mtf_aligned else 0,
     ])
 
-    strong_limit = (
+    limit_ready = (
         side in ("BUY", "SELL")
         and entry_mid is not None
         and guard_ok
+        and len(matched) >= 1
         and len(conflicts) == 0
-        and layers_aligned >= 3
+        and confirmations >= 1
         and rr_ok
-        and total_score >= 75.0
+        and total_score >= 68.0
     )
 
-    if strong_limit and mtf_aligned and total_score >= 85.0 and layers_aligned >= 4:
+    if limit_ready and mtf_aligned and confirmations >= 2 and total_score >= 82.0:
         grade = "A+"
         eligible = True
-    elif strong_limit:
+    elif limit_ready:
         grade = "A"
         eligible = True
     else:
@@ -2860,7 +2846,7 @@ def build_unified_limit_order(payload: dict) -> dict:
     order_type = f"{side}_LIMIT" if side in ("BUY", "SELL") else "WAIT"
 
     out["unified_limit_plan"] = {
-        "mode": "UNIFIED_KSNR_SMC_ICT_CRT_ENSEMBLE",
+        "mode": "KSNR_CORE_SMC_ICT_MTF_GATE",
         "order_type": order_type,
         "entry_low": entry_low,
         "entry_high": entry_high,
@@ -2870,16 +2856,15 @@ def build_unified_limit_order(payload: dict) -> dict:
         "rr_primary": rr_primary,
         "rr_target_ok": rr_ok,
         "guard_ok": guard_ok,
-        "layers_aligned": layers_aligned,
+        "confirmations": confirmations,
         "conflicts": conflicts,
         "breakdown": {
             "ksnr": ksnr_pts,
             "smc": smc_pts,
             "ict": ict_pts,
-            "crt": crt_pts,
-            "isc": round(isc_pts, 1),
-            "ai": round(ai_pts, 1),
-            "score_2x": round(s2x_pts, 1),
+            "crt_light": crt_pts,
+            "isc_light": isc_pts,
+            "ai_light": ai_pts,
             "mtf": mtf_pts,
             "guard": guard_pts,
             "rr": rr_pts,
@@ -2893,7 +2878,7 @@ def build_unified_limit_order(payload: dict) -> dict:
     }
     if eligible:
         out["order_type"] = order_type
-        out["setup_status"] = f"STRONG_{order_type}_{grade}"
+        out["setup_status"] = f"LIMIT_READY_{order_type}_{grade}"
     return out
 
 
