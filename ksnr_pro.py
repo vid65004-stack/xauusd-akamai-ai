@@ -1922,7 +1922,7 @@ def apply_risk_management_rules(payload, risk_min_pct=0.5, risk_max_pct=1.0):
     if side in ("BUY", "SELL"):
         if aligned is False or h1_struct == "RANGE":
             wait_confirmation = True
-            reason = "Setup មិនទាន់ច្បាស់ (H1=RANGE ឬ MTF មិន aligned) -> រង់ចាំ Confirmation ល្អជាង Limit Order"
+            reason = ""
         elif actual_rr is not None and actual_rr < 2.0:
             wait_confirmation = True
             reason = f"RR បច្ចុប្បន្ន {actual_rr} ទាបជាងគោលដៅ 1:2 -> គួរប្រុងប្រយ័ត្ន"
