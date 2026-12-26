@@ -1433,7 +1433,12 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         res = _lock_limit_only(res, sym, tf)
         if '_finalize_ksnr_limit_quality' in globals():
             res = _finalize_ksnr_limit_quality(res)
-        return jsonify(_apply_pro_ksnr_guard(res, sym, tf))
+        try:
+        guarded = _apply_pro_ksnr_guard(res, sym, tf)
+    except Exception as _guard_err:
+        guarded = dict(res) if isinstance(res, dict) else {"ok": False, "side": "WAIT"}
+        guarded["guard_error"] = str(_guard_err)
+    return jsonify(guarded)
 
     _ac_pro_limit_lock = {}
 
