@@ -296,3 +296,71 @@ def evaluate_limit_quality(payload: dict) -> dict:
         "score_2x": score,
         "has_conflict": has_conflict,
     }
+
+def get_symbol_limit_policy(symbol: str) -> dict:
+    sym = str(symbol or "").upper()
+    if "XAU" in sym or "GOLD" in sym:
+        return {
+            "symbol_group": "GOLD",
+            "min_isc_passed": 4,
+            "min_score_2x": 7,
+            "min_vol_ratio": 0.60,
+            "require_mtf_aligned": True,
+        }
+    if "BTC" in sym:
+        return {
+            "symbol_group": "CRYPTO",
+            "min_isc_passed": 4,
+            "min_score_2x": 7,
+            "min_vol_ratio": 0.50,
+            "require_mtf_aligned": True,
+        }
+    return {
+        "symbol_group": "DEFAULT",
+        "min_isc_passed": 4,
+        "min_score_2x": 7,
+        "min_vol_ratio": 0.50,
+        "require_mtf_aligned": True,
+    }
+
+
+def apply_symbol_limit_policy(payload: dict) -> dict:
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return payload
+
+    out = dict(payload)
+    sym = out.get("symbol") or out.get("pair") or ""
+    policy = get_symbol_limit_policy(sym)
+    lq = dict(out.get("limit_quality") or {})
+    q2x = dict(out.get("signal_2x_quality") or {})
+    isc = dict(out.get("isc_1_0_summary") or {})
+    mtf = dict(out.get("mtf_context") or {})
+
+    vol_ratio = q2x.get("vol_ratio")
+    vol_ok = (vol_ratio is None) or (float(vol_ratio) >= policy["min_vol_ratio"])
+    isc_ok = int(isc.get("passed_count") or 0) >= policy["min_isc_passed"]
+    score_ok = int(q2x.get("score_2x") or 0) >= policy["min_score_2x"]
+    mtf_ok = (not policy["require_mtf_aligned"]) or (mtf.get("aligned_with_side") is True)
+    no_conflict = not bool(lq.get("has_conflict"))
+    is_limit = bool(lq.get("is_limit")) or ("LIMIT" in str(out.get("order_type") or "").upper())
+
+    eligible = bool(is_limit and vol_ok and isc_ok and score_ok and mtf_ok and no_conflict)
+    lq["policy"] = policy
+    lq["limit_eligible"] = eligible
+    if not eligible:
+        reasons = list(lq.get("rejected_reasons") or [])
+        for flag, cond in [
+            ("GOLD_OR_PAIR_VOL", not vol_ok),
+            ("ISC_BELOW_POLICY", not isc_ok),
+            ("SCORE_2X_BELOW_POLICY", not score_ok),
+            ("MTF_NOT_ALIGNED", not mtf_ok),
+        ]:
+            if cond and flag not in reasons:
+                reasons.append(flag)
+        lq["rejected_reasons"] = reasons
+        if str(out.get("side") or "").upper() != "WAIT":
+            lq["candidate_side"] = out.get("side") or out.get("signal")
+            out["side"] = "WAIT"
+            out["signal"] = "WAIT"
+    out["limit_quality"] = lq
+    return out
