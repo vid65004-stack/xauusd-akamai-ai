@@ -2657,6 +2657,16 @@ def _extract_mtf_aligned(payload: dict) -> bool:
     return False
 
 
+def _guard_passed(payload: dict) -> bool:
+    guard = payload.get("spot_vol_rsi_guard") or payload.get("guard") or {}
+    if isinstance(guard, dict):
+        if isinstance(guard.get("passed"), bool):
+            return guard["passed"]
+        if isinstance(guard.get("ok"), bool):
+            return guard["ok"]
+    return True
+
+
 def build_unified_limit_order(payload: dict) -> dict:
     out = dict(payload or {})
     side = str(out.get("side") or "").upper()
@@ -2665,12 +2675,17 @@ def build_unified_limit_order(payload: dict) -> dict:
     sl = out.get("sl")
     tp1 = out.get("tp1")
     tp2 = out.get("tp2")
+    tp3 = out.get("tp3")
 
     msnr = out.get("msnr_limit_confluence") or {}
     matched = list(msnr.get("matched") or [])
-    isc_score = float(out.get("isc_score") or 0)
-    ai_agree = int(out.get("ai_agree") or 0)
+    s2q = out.get("signal_2x_quality") or {}
+
+    isc_score = float(out.get("isc_score") or s2q.get("isc_score") or 0)
+    ai_agree = int(out.get("ai_agree") or s2q.get("ai_agree") or s2q.get("agree_count") or 0)
+    score_2x = float(s2q.get("score_2x_with_msnr") or s2q.get("score_2x") or 0)
     mtf_aligned = _extract_mtf_aligned(out)
+    guard_ok = _guard_passed(out)
 
     entry_mid = None
     if isinstance(entry_low, (int, float)) and isinstance(entry_high, (int, float)):
@@ -2678,44 +2693,68 @@ def build_unified_limit_order(payload: dict) -> dict:
     elif isinstance(out.get("entry"), (int, float)):
         entry_mid = float(out["entry"])
 
-    rr_ok = False
-    if entry_mid is not None and isinstance(sl, (int, float)):
+    rr_primary = None
+    tp_primary = tp2 if isinstance(tp2, (int, float)) else (tp3 if isinstance(tp3, (int, float)) else tp1)
+    if entry_mid is not None and isinstance(sl, (int, float)) and isinstance(tp_primary, (int, float)):
         risk = abs(entry_mid - float(sl))
-        target = tp2 if isinstance(tp2, (int, float)) else tp1
-        if risk > 0 and isinstance(target, (int, float)):
-            rr_ok = (abs(float(target) - entry_mid) / risk) >= 1.5
+        if risk > 0:
+            rr_primary = round(abs(float(tp_primary) - entry_mid) / risk, 2)
 
-    msnr_pts = min(35.0, len(set(matched)) * 12.0)
-    isc_pts = min(30.0, (isc_score / 5.0) * 30.0)
-    ai_pts = min(20.0, (ai_agree / 6.0) * 20.0)
-    mtf_pts = 15.0 if mtf_aligned else 5.0
-    total_score = round(msnr_pts + isc_pts + ai_pts + mtf_pts, 1)
+    rr_ok = (rr_primary is not None and rr_primary >= 1.5)
 
-    order_type = f"{side}_LIMIT" if side in ("BUY", "SELL") else "WAIT"
-    eligible = (
+    # Ensemble scoring (0..100)
+    msnr_pts = min(25.0, len(set(matched)) * 9.0)
+    isc_pts = min(25.0, (isc_score / 5.0) * 25.0)
+    ai_pts = min(15.0, (ai_agree / 6.0) * 15.0)
+    s2x_pts = min(15.0, (score_2x / 10.0) * 15.0)
+    mtf_pts = 15.0 if mtf_aligned else 3.0
+    guard_pts = 5.0 if guard_ok else 0.0
+    total_score = round(msnr_pts + isc_pts + ai_pts + s2x_pts + mtf_pts + guard_pts, 1)
+
+    strong_base = (
         side in ("BUY", "SELL")
         and entry_mid is not None
+        and guard_ok
         and isc_score >= 4.0
         and len(matched) >= 1
         and rr_ok
-        and total_score >= 70.0
+        and total_score >= 75.0
     )
 
-    # Hard MTF gate for A+ grade
-    grade = "A+" if (eligible and mtf_aligned and total_score >= 85) else ("A" if eligible else "WATCH")
+    if strong_base and mtf_aligned and total_score >= 85.0:
+        grade = "A+"
+        eligible = True
+    elif strong_base:
+        grade = "A"
+        eligible = True
+    else:
+        grade = "WATCH"
+        eligible = False
+
+    order_type = f"{side}_LIMIT" if side in ("BUY", "SELL") else "WAIT"
 
     out["unified_limit_plan"] = {
         "order_type": order_type,
+        "entry_low": entry_low,
+        "entry_high": entry_high,
         "entry_mid": round(entry_mid, 2) if entry_mid is not None else None,
         "sl": sl,
-        "tp_primary": tp2 if isinstance(tp2, (int, float)) else tp1,
+        "tp_primary": tp_primary,
+        "rr_primary": rr_primary,
         "rr_target_ok": rr_ok,
-        "composite_score": total_score,
+        "guard_ok": guard_ok,
+        "score_2x": score_2x,
+        "ai_agree": ai_agree,
+        "isc_score": isc_score,
         "msnr_matched": matched,
         "mtf_aligned": mtf_aligned,
-        "limit_eligible": eligible and (grade != "WATCH"),
+        "composite_score": total_score,
+        "limit_eligible": eligible,
         "grade": grade,
     }
+    if eligible:
+        out["order_type"] = order_type
+        out["setup_status"] = f"STRONG_{order_type}_{grade}"
     return out
 
 
