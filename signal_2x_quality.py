@@ -364,3 +364,67 @@ def apply_symbol_limit_policy(payload: dict) -> dict:
             out["signal"] = "WAIT"
     out["limit_quality"] = lq
     return out
+
+def filter_good_limit_setup_only(payload: dict) -> dict:
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return payload
+
+    out = dict(payload)
+    lq = dict(out.get("limit_quality") or {})
+    q2x = dict(out.get("signal_2x_quality") or {})
+    mtf = dict(out.get("mtf_context") or {})
+    isc = dict(out.get("isc_1_0_summary") or {})
+    notes_txt = " ".join(str(x) for x in (out.get("notes") or []))
+
+    order_type = str(out.get("order_type") or "").upper()
+    is_limit = bool(lq.get("is_limit")) or ("LIMIT" in order_type)
+    side = str(out.get("side") or out.get("signal") or lq.get("candidate_side") or "").upper()
+
+    spot = out.get("price") or out.get("spot")
+    tp1 = out.get("tp1") or out.get("tp")
+    rr_ok = True
+    try:
+        if spot is not None and tp1 is not None:
+            s_val, t_val = float(spot), float(tp1)
+            if "BUY" in side and t_val <= s_val:
+                rr_ok = False
+            if "SELL" in side and t_val >= s_val:
+                rr_ok = False
+    except (TypeError, ValueError):
+        pass
+
+    mtf_ok = mtf.get("aligned_with_side") is True
+    isc_ok = int(isc.get("passed_count") or 0) >= 4
+    score_ok = int(q2x.get("score_2x") or 0) >= 7
+    no_premium_trap = "PREMIUM" not in notes_txt.upper() or "SELL" in side
+    no_conflict = ("Order Flow Conflict" not in notes_txt) and (not bool(lq.get("has_conflict")))
+
+    good_limit = bool(is_limit and mtf_ok and isc_ok and score_ok and no_conflict and no_premium_trap and rr_ok)
+
+    reasons = list(lq.get("rejected_reasons") or [])
+    for flag, cond in [
+        ("NOT_LIMIT_ORDER", not is_limit),
+        ("MTF_NOT_ALIGNED", not mtf_ok),
+        ("ISC_UNDER_4", not isc_ok),
+        ("SCORE_2X_UNDER_7", not score_ok),
+        ("CONFLICT_OR_LOW_VOL", not no_conflict),
+        ("PREMIUM_BUY_TRAP", not no_premium_trap),
+        ("BAD_TP1_VS_SPOT", not rr_ok),
+    ]:
+        if cond and flag not in reasons:
+            reasons.append(flag)
+
+    lq["good_limit_only"] = True
+    lq["good_limit_ready"] = good_limit
+    lq["limit_eligible"] = good_limit
+    lq["rejected_reasons"] = reasons
+    out["limit_quality"] = lq
+
+    if not good_limit:
+        if str(out.get("side") or "").upper() != "WAIT":
+            lq["candidate_side"] = out.get("side") or out.get("signal")
+        out["side"] = "WAIT"
+        out["signal"] = "WAIT"
+        out["setup_status"] = "NO_GOOD_LIMIT"
+
+    return out
