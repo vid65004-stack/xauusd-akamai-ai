@@ -264,3 +264,35 @@ def apply_signal_2x_quality(
         if tag not in notes:
             out["notes"] = list(notes) + [tag]
     return out
+
+def evaluate_limit_quality(payload: dict) -> dict:
+    if not isinstance(payload, dict):
+        return {"ok": False, "grade": "SKIP", "reasons": ["INVALID_PAYLOAD"]}
+
+    order_type = str(payload.get("order_type") or "").upper()
+    is_limit = "LIMIT" in order_type
+    q2x = payload.get("signal_2x_quality") if isinstance(payload.get("signal_2x_quality"), dict) else {}
+    mtf = payload.get("mtf_context") if isinstance(payload.get("mtf_context"), dict) else {}
+    isc = payload.get("isc_1_0_summary") if isinstance(payload.get("isc_1_0_summary"), dict) else {}
+    notes_txt = " ".join(str(x) for x in (payload.get("notes") or []))
+
+    score = int(q2x.get("score_2x") or 0)
+    aligned = mtf.get("aligned_with_side") is True
+    passed_isc = int(isc.get("passed_count") or 0)
+    has_conflict = "Order Flow Conflict" in notes_txt or "LOW_VOL_" in " ".join(q2x.get("blockers") or [])
+
+    if aligned and passed_isc >= 4 and not has_conflict and score >= 7:
+        grade = "A_PLUS_LIMIT"
+    elif aligned and passed_isc >= 3 and not has_conflict:
+        grade = "WATCH_LIMIT"
+    else:
+        grade = "SKIP_LIMIT"
+
+    return {
+        "is_limit": is_limit,
+        "grade": grade,
+        "aligned_with_side": aligned,
+        "isc_passed": passed_isc,
+        "score_2x": score,
+        "has_conflict": has_conflict,
+    }
