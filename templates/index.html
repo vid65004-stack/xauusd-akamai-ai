@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -10719,5 +10719,94 @@
   setInterval(tick, 700);
 })();
 </script>
+<style id="isc-ui-filter-style">
+.isc-badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;border:1px solid transparent}
+.isc-caution{background:rgba(245,158,11,.16);color:#fbbf24;border-color:rgba(245,158,11,.45)}
+.isc-ready{background:rgba(16,185,129,.16);color:#34d399;border-color:rgba(16,185,129,.45)}
+.isc-toggle{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;font-weight:600;color:#e5e7eb;user-select:none}
+.isc-toggle input{display:none}
+.isc-slider{position:relative;width:34px;height:18px;background:#374151;border-radius:999px;transition:background .2s}
+.isc-slider::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;background:#fff;border-radius:50%;transition:transform .2s}
+.isc-toggle input:checked+.isc-slider{background:#10b981}
+.isc-toggle input:checked+.isc-slider::after{transform:translateX(16px)}
+</style>
+<script id="isc-ui-filter-script">
+(function(){
+  const KEY = "isc_a_plus_only";
+  let lastPayload = null;
+
+  function ensureBar(){
+    if (document.getElementById("iscUiBar")) return;
+    const bar = document.createElement("div");
+    bar.id = "iscUiBar";
+    bar.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:8px 0;";
+    bar.innerHTML =
+      '<span id="iscCautionBadge" class="isc-badge isc-caution" style="display:none;"></span>' +
+      '<label class="isc-toggle"><input type="checkbox" id="iscAPlusOnlyToggle"><span class="isc-slider"></span><span>A+ Only (ISC ≥ 4/5 & MTF)</span></label>' +
+      '<div id="iscFilteredNotice" style="display:none;width:100%;padding:10px 12px;border-radius:10px;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.4);color:#fbbf24;font-size:13px;"></div>';
+
+    const anchor = document.querySelector("#analyzeResultCard, [data-analyze-card], .analyze-result, main") || document.body;
+    anchor.prepend(bar);
+
+    const toggle = document.getElementById("iscAPlusOnlyToggle");
+    toggle.checked = localStorage.getItem(KEY) === "1";
+    toggle.addEventListener("change", () => {
+      localStorage.setItem(KEY, toggle.checked ? "1" : "0");
+      applyFilter();
+    });
+  }
+
+  function applyFilter(){
+    const toggle = document.getElementById("iscAPlusOnlyToggle");
+    const notice = document.getElementById("iscFilteredNotice");
+    const card = document.querySelector("#analyzeResultCard, [data-analyze-card], .analyze-result");
+    if (!toggle || !lastPayload) return;
+
+    const passed = Number(lastPayload?.isc_1_0_summary?.passed_count ?? 0);
+    const aligned = lastPayload?.mtf_context?.aligned_with_side;
+    const isAPlus = passed >= 4 && aligned === true;
+
+    if (toggle.checked && !isAPlus) {
+      if (card) card.style.display = "none";
+      if (notice) {
+        notice.style.display = "block";
+        notice.innerHTML = "⚠️ Setup ត្រូវបានលាក់ដោយ <b>A+ Only</b> (ISC " + passed + "/5 • MTF aligned=" + aligned + ")។";
+      }
+    } else {
+      if (card) card.style.display = "";
+      if (notice) notice.style.display = "none";
+    }
+  }
+
+  window.renderIscCautionBadge = function(payload){
+    ensureBar();
+    lastPayload = payload || lastPayload;
+    const badge = document.getElementById("iscCautionBadge");
+    if (!badge || !lastPayload) return;
+    const passed = Number(lastPayload?.isc_1_0_summary?.passed_count ?? 0);
+    const aligned = lastPayload?.mtf_context?.aligned_with_side;
+    const isCaution = passed < 4 || aligned === false;
+    badge.style.display = "inline-flex";
+    badge.className = isCaution ? "isc-badge isc-caution" : "isc-badge isc-ready";
+    badge.textContent = isCaution
+      ? ("⚠️ CAUTION • ISC " + passed + "/5" + (aligned === false ? " • MTF Misaligned" : ""))
+      : ("✅ A+ READY • ISC " + passed + "/5");
+    applyFilter();
+  };
+
+  const origFetch = window.fetch;
+  window.fetch = async function(...args){
+    const res = await origFetch.apply(this, args);
+    const url = typeof args[0] === "string" ? args[0] : (args[0]?.url || "");
+    if (url.includes("/api/analyze_charts_pro")) {
+      res.clone().json().then(d => { if (d && d.ok) window.renderIscCautionBadge(d); }).catch(() => {});
+    }
+    return res;
+  };
+
+  document.addEventListener("DOMContentLoaded", ensureBar);
+})();
+</script>
 </body>
 </html>
+
