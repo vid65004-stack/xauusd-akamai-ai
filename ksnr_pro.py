@@ -2642,6 +2642,83 @@ def apply_ksnr_spot_and_vol_rsi_guard(payload, min_vol_ratio=0.5, rsi_hi=75.0, r
 
 
 
+def _extract_mtf_aligned(payload: dict) -> bool:
+    mtf = payload.get("mtf_context")
+    if isinstance(mtf, dict):
+        if isinstance(mtf.get("aligned"), bool):
+            return mtf["aligned"]
+        status = str(mtf.get("status") or mtf.get("alignment") or "").upper()
+        if status in ("ALIGNED", "TRUE", "YES"):
+            return True
+        if status in ("MISALIGNED", "FALSE", "NO", "CONFLICT"):
+            return False
+    if isinstance(payload.get("mtf_aligned"), bool):
+        return payload["mtf_aligned"]
+    return False
+
+
+def build_unified_limit_order(payload: dict) -> dict:
+    out = dict(payload or {})
+    side = str(out.get("side") or "").upper()
+    entry_low = out.get("entry_low")
+    entry_high = out.get("entry_high")
+    sl = out.get("sl")
+    tp1 = out.get("tp1")
+    tp2 = out.get("tp2")
+
+    msnr = out.get("msnr_limit_confluence") or {}
+    matched = list(msnr.get("matched") or [])
+    isc_score = float(out.get("isc_score") or 0)
+    ai_agree = int(out.get("ai_agree") or 0)
+    mtf_aligned = _extract_mtf_aligned(out)
+
+    entry_mid = None
+    if isinstance(entry_low, (int, float)) and isinstance(entry_high, (int, float)):
+        entry_mid = (float(entry_low) + float(entry_high)) / 2.0
+    elif isinstance(out.get("entry"), (int, float)):
+        entry_mid = float(out["entry"])
+
+    rr_ok = False
+    if entry_mid is not None and isinstance(sl, (int, float)):
+        risk = abs(entry_mid - float(sl))
+        target = tp2 if isinstance(tp2, (int, float)) else tp1
+        if risk > 0 and isinstance(target, (int, float)):
+            rr_ok = (abs(float(target) - entry_mid) / risk) >= 1.5
+
+    msnr_pts = min(35.0, len(set(matched)) * 12.0)
+    isc_pts = min(30.0, (isc_score / 5.0) * 30.0)
+    ai_pts = min(20.0, (ai_agree / 6.0) * 20.0)
+    mtf_pts = 15.0 if mtf_aligned else 5.0
+    total_score = round(msnr_pts + isc_pts + ai_pts + mtf_pts, 1)
+
+    order_type = f"{side}_LIMIT" if side in ("BUY", "SELL") else "WAIT"
+    eligible = (
+        side in ("BUY", "SELL")
+        and entry_mid is not None
+        and isc_score >= 4.0
+        and len(matched) >= 1
+        and rr_ok
+        and total_score >= 70.0
+    )
+
+    # Hard MTF gate for A+ grade
+    grade = "A+" if (eligible and mtf_aligned and total_score >= 85) else ("A" if eligible else "WATCH")
+
+    out["unified_limit_plan"] = {
+        "order_type": order_type,
+        "entry_mid": round(entry_mid, 2) if entry_mid is not None else None,
+        "sl": sl,
+        "tp_primary": tp2 if isinstance(tp2, (int, float)) else tp1,
+        "rr_target_ok": rr_ok,
+        "composite_score": total_score,
+        "msnr_matched": matched,
+        "mtf_aligned": mtf_aligned,
+        "limit_eligible": eligible and (grade != "WATCH"),
+        "grade": grade,
+    }
+    return out
+
+
 def _finalize_ksnr_limit_quality(payload, candles=None):
     if not isinstance(payload, dict):
         return payload
@@ -2668,6 +2745,7 @@ def _finalize_ksnr_limit_quality(payload, candles=None):
                 prev = dict(out.get("limit_quality") or {})
                 prev.update(lq)
                 out["limit_quality"] = prev
+        out = build_unified_limit_order(out)
         out.pop("limit_quality_error", None)
     except Exception as exc:
         out["limit_quality_error"] = f"{type(exc).__name__}: {exc}"
