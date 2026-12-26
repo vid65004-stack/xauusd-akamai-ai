@@ -10,7 +10,9 @@ Additive K-SNR Auto Signal Blueprint (/api/ksnr_signal) for AKAMAI AI SIGNAL.
 - 4 Combo Bonus Strategies (+1 each, non-blocking): SMT Divergence (XAGUSD), PDH/PDL, Round Numbers, Breaker Block.
 - Lock (15m / 900s) applies to Limit prices + Auto-Unlock on SL/TP hit.
 - Cooldown (300s), $3.00 gap, Same-Candle, and Guard filters REMOVED.
-- Additive SMC + ICT + QM + H4 Trend / H1 Structure + Risk Management + V3.0 ULTRA Spec metadata.
+- Additive SMC + ICT + QM + POI MSNR (Classic V, Classic A, OCL, OCL Break, QM)
+  + ISC 1.0 (LIT Inducements, QT Quarterly Theory, Unified 5-Pillar Summary)
+  + H4 Trend / H1 Structure + Risk Management + V3.0 ULTRA Spec metadata.
 """
 import datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -1552,7 +1554,7 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         _sig_4ai_cache[sig_key] = out
         return jsonify(out)
 
-    # === ADD-ONLY HOOK: Normalize XAUUSD R:R + SMC/ICT + QM + H4/H1 + Risk Mgmt + V3.0 ULTRA + Spot/Vol/RSI guard ===
+    # === ADD-ONLY HOOK: Normalize XAUUSD R:R + SMC/ICT + QM + POI MSNR + ISC 1.0 + H4/H1 + Risk Mgmt + V3.0 ULTRA + Spot/Vol/RSI guard ===
     @bp.after_request
     def _ksnr_after_request_rr_guard(response):
         try:
@@ -1576,6 +1578,12 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
                     fixed = apply_smc_ict_to_signal(fixed, candles, symbol=sym_disp, digits=int(fixed.get("decimals") or 2))
                 if candles and "qm_context" not in fixed:
                     fixed = apply_qm_to_signal(fixed, candles, digits=int(fixed.get("decimals") or 2))
+                if candles and "poi_msnr_context" not in fixed:
+                    fixed = apply_poi_msnr_to_signal(fixed, candles, digits=int(fixed.get("decimals") or 2))
+                if candles and "isc_lit_qt_context" not in fixed:
+                    fixed = apply_isc_lit_qt_to_signal(fixed, candles, digits=int(fixed.get("decimals") or 2))
+                if "isc_1_0_summary" not in fixed:
+                    fixed = apply_isc_1_0_to_signal(fixed)
                 mt5_sym, disp_sym = _resolve_symbol_for_chart(sym_disp, state, lock, broker_symbols)
                 if "mtf_context" not in fixed:
                     fixed = apply_h4_h1_context(fixed, mt5_sym, disp_sym)
@@ -1814,6 +1822,300 @@ def apply_qm_to_signal(payload, candles, digits=2):
     notes = out.get("notes")
     if isinstance(notes, list) and qm.get("detected"):
         tag = f"📐 QM: {qm['pattern']} (LS={qm['left_shoulder']}, aligned={qm['aligned_with_side']})"
+        if tag not in notes:
+            out["notes"] = list(notes) + [tag]
+    return out
+
+
+# === ADD-ONLY PATCH: POI MSNR Detector (1. CLASSIC V, 2. CLASSIC A, 3. OCL, 4. OCL BREAK, 5. QM) ===
+def detect_poi_msnr_patterns(candles, side_hint="", digits=2):
+    out = {
+        "classic_v": {"detected": False, "bias": "BULLISH", "apex_price": None, "neckline": None, "recovery_pct": None},
+        "classic_a": {"detected": False, "bias": "BEARISH", "apex_price": None, "neckline": None, "drop_pct": None},
+        "ocl": {"detected": False, "type": "NONE", "bias": "NEUTRAL", "level": None},
+        "ocl_break": {"detected": False, "type": "NONE", "bias": "NEUTRAL", "broken_level": None},
+        "qm": detect_qm_pattern(candles, side_hint=side_hint, digits=digits),
+        "active_patterns": [],
+        "aligned_with_side": None,
+    }
+    if not candles or len(candles) < 16:
+        return out
+
+    bars = candles[-20:]
+    opens = [float(c["open"]) for c in bars]
+    highs = [float(c["high"]) for c in bars]
+    lows = [float(c["low"]) for c in bars]
+    closes = [float(c["close"]) for c in bars]
+    last_close = closes[-1]
+    atr = max(_calc_atr_simple(bars, 14), 1e-6)
+
+    # 1. CLASSIC V (V-Bottom Bullish Reversal)
+    v_bars = bars[-16:]
+    v_highs = [float(c["high"]) for c in v_bars]
+    v_lows = [float(c["low"]) for c in v_bars]
+    min_idx = min(range(3, len(v_bars) - 2), key=lambda i: v_lows[i])
+    left_hi = max(v_highs[:min_idx]) if min_idx > 0 else v_highs[0]
+    right_hi = max(v_highs[min_idx + 1:])
+    apex_lo = v_lows[min_idx]
+    drop_span = left_hi - apex_lo
+    if drop_span > atr * 1.2:
+        rec_ratio = (last_close - apex_lo) / drop_span
+        if rec_ratio >= 0.72 and right_hi >= (apex_lo + drop_span * 0.68):
+            out["classic_v"] = {
+                "detected": True,
+                "bias": "BULLISH",
+                "apex_price": round(apex_lo, digits),
+                "neckline": round(left_hi, digits),
+                "recovery_pct": round(rec_ratio * 100.0, 1),
+            }
+            out["active_patterns"].append("CLASSIC_V")
+
+    # 2. CLASSIC A (A-Top / Inverted-V Bearish Reversal)
+    max_idx = max(range(3, len(v_bars) - 2), key=lambda i: v_highs[i])
+    left_lo = min(v_lows[:max_idx]) if max_idx > 0 else v_lows[0]
+    right_lo = min(v_lows[max_idx + 1:])
+    apex_hi = v_highs[max_idx]
+    spike_span = apex_hi - left_lo
+    if spike_span > atr * 1.2:
+        drop_ratio = (apex_hi - last_close) / spike_span
+        if drop_ratio >= 0.72 and right_lo <= (apex_hi - spike_span * 0.68):
+            out["classic_a"] = {
+                "detected": True,
+                "bias": "BEARISH",
+                "apex_price": round(apex_hi, digits),
+                "neckline": round(left_lo, digits),
+                "drop_pct": round(drop_ratio * 100.0, 1),
+            }
+            out["active_patterns"].append("CLASSIC_A")
+
+    # 3. OCL (Open-Close Line: key body open/close shelf from recent opposite candles)
+    ocl_res_level = None
+    ocl_sup_level = None
+    tol = max(atr * 0.28, 10 ** (-digits) * 10)
+    for i in range(len(bars) - 3, 2, -1):
+        if ocl_res_level is None and closes[i - 1] > opens[i - 1] and closes[i] < opens[i]:
+            lvl = (closes[i - 1] + opens[i]) / 2.0
+            ocl_res_level = lvl
+        if ocl_sup_level is None and closes[i - 1] < opens[i - 1] and closes[i] > opens[i]:
+            lvl = (closes[i - 1] + opens[i]) / 2.0
+            ocl_sup_level = lvl
+        if ocl_res_level is not None and ocl_sup_level is not None:
+            break
+
+    if ocl_sup_level is not None and abs(last_close - ocl_sup_level) <= tol:
+        out["ocl"] = {"detected": True, "type": "BULLISH_OCL_RETEST", "bias": "BULLISH", "level": round(ocl_sup_level, digits)}
+        out["active_patterns"].append("OCL")
+    elif ocl_res_level is not None and abs(last_close - ocl_res_level) <= tol:
+        out["ocl"] = {"detected": True, "type": "BEARISH_OCL_RETEST", "bias": "BEARISH", "level": round(ocl_res_level, digits)}
+        out["active_patterns"].append("OCL")
+
+    # 4. OCL BREAK (Decisive close crossing prior OCL boundary)
+    prev_close = closes[-2]
+    if ocl_res_level is not None and prev_close <= ocl_res_level and last_close > ocl_res_level:
+        out["ocl_break"] = {"detected": True, "type": "BULLISH_OCL_BREAK", "bias": "BULLISH", "broken_level": round(ocl_res_level, digits)}
+        out["active_patterns"].append("OCL_BREAK")
+    elif ocl_sup_level is not None and prev_close >= ocl_sup_level and last_close < ocl_sup_level:
+        out["ocl_break"] = {"detected": True, "type": "BEARISH_OCL_BREAK", "bias": "BEARISH", "broken_level": round(ocl_sup_level, digits)}
+        out["active_patterns"].append("OCL_BREAK")
+
+    # 5. QM (reuses existing detector)
+    if out["qm"].get("detected"):
+        out["active_patterns"].append("QM")
+
+    side_u = str(side_hint or "").upper()
+    if side_u in ("BUY", "SELL"):
+        want = "BULLISH" if side_u == "BUY" else "BEARISH"
+        biases = []
+        if out["classic_v"]["detected"]:
+            biases.append(out["classic_v"]["bias"])
+        if out["classic_a"]["detected"]:
+            biases.append(out["classic_a"]["bias"])
+        if out["ocl"]["detected"]:
+            biases.append(out["ocl"]["bias"])
+        if out["ocl_break"]["detected"]:
+            biases.append(out["ocl_break"]["bias"])
+        if out["qm"].get("detected"):
+            biases.append(out["qm"].get("bias"))
+        if biases:
+            out["aligned_with_side"] = (want in biases)
+
+    return out
+
+
+def apply_poi_msnr_to_signal(payload, candles, digits=2):
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return payload
+    out = dict(payload)
+    side_u = str(out.get("side") or "").upper()
+    poi = detect_poi_msnr_patterns(candles, side_hint=side_u, digits=digits)
+    out["poi_msnr_context"] = poi
+    notes = out.get("notes")
+    if isinstance(notes, list) and poi.get("active_patterns"):
+        tag = f"📌 POI MSNR: {', '.join(poi['active_patterns'])} (aligned={poi['aligned_with_side']})"
+        if tag not in notes:
+            out["notes"] = list(notes) + [tag]
+    return out
+
+
+# === ADD-ONLY PATCH: ISC 1.0 - LIT (Liquidity Inducements) & QT (Quarterly Theory) ===
+def detect_lit_inducement(candles, side_hint="", digits=2):
+    out = {
+        "detected": False,
+        "type": "NONE",
+        "bias": "NEUTRAL",
+        "inducement_level": None,
+        "swept": False,
+        "aligned_with_side": None,
+    }
+    if not candles or len(candles) < 15:
+        return out
+
+    bars = candles[-18:]
+    highs = [float(c["high"]) for c in bars]
+    lows = [float(c["low"]) for c in bars]
+    closes = [float(c["close"]) for c in bars]
+
+    prior_h = highs[:-3]
+    prior_l = lows[:-3]
+    idm_high = max(prior_h[-6:])
+    idm_low = min(prior_l[-6:])
+
+    rec_high = max(highs[-3:])
+    rec_low = min(lows[-3:])
+    last_close = closes[-1]
+
+    if rec_low < idm_low and last_close > idm_low:
+        out.update({
+            "detected": True,
+            "type": "BULLISH_IDM_SWEEP",
+            "bias": "BULLISH",
+            "inducement_level": round(idm_low, digits),
+            "swept": True,
+        })
+    elif rec_high > idm_high and last_close < idm_high:
+        out.update({
+            "detected": True,
+            "type": "BEARISH_IDM_SWEEP",
+            "bias": "BEARISH",
+            "inducement_level": round(idm_high, digits),
+            "swept": True,
+        })
+
+    side_u = str(side_hint or "").upper()
+    if out["detected"] and side_u in ("BUY", "SELL"):
+        want = "BULLISH" if side_u == "BUY" else "BEARISH"
+        out["aligned_with_side"] = (out["bias"] == want)
+    return out
+
+
+def detect_qt_cycle(now_utc=None):
+    if now_utc is None:
+        now_utc = datetime.datetime.now(datetime.timezone.utc)
+    ny_time = now_utc - datetime.timedelta(hours=5)
+    total_mins = ny_time.hour * 60 + ny_time.minute
+
+    block_idx = total_mins // 360
+    q_in_block_min = total_mins % 360
+    sub_q = (q_in_block_min // 90) + 1
+
+    labels = {
+        1: "Q1_ACCUMULATION",
+        2: "Q2_MANIPULATION",
+        3: "Q3_DISTRIBUTION",
+        4: "Q4_CONTINUATION_OR_REVERSAL",
+    }
+    session_names = {
+        0: "NY_AM_ASIA_TRANSITION",
+        1: "LONDON_TO_NY_OPEN",
+        2: "NY_PM",
+        3: "ASIA",
+    }
+    return {
+        "session_block": session_names.get(block_idx, "UNKNOWN"),
+        "quarter": f"Q{sub_q}",
+        "phase": labels.get(sub_q, "UNKNOWN"),
+        "ny_time": ny_time.strftime("%H:%M EST"),
+    }
+
+
+def apply_isc_lit_qt_to_signal(payload, candles, digits=2):
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return payload
+    out = dict(payload)
+    side_u = str(out.get("side") or "").upper()
+    lit = detect_lit_inducement(candles, side_hint=side_u, digits=digits)
+    qt = detect_qt_cycle()
+
+    out["isc_lit_qt_context"] = {
+        "lit": lit,
+        "qt": qt,
+    }
+    notes = out.get("notes")
+    if isinstance(notes, list):
+        if lit.get("detected"):
+            tag_lit = f"🧲 LIT: {lit['type']} (level={lit['inducement_level']}, aligned={lit['aligned_with_side']})"
+            if tag_lit not in notes:
+                notes = list(notes) + [tag_lit]
+        tag_qt = f"⏱️ QT: {qt['quarter']} {qt['phase']} ({qt['ny_time']})"
+        if tag_qt not in notes:
+            notes = list(notes) + [tag_qt]
+        out["notes"] = notes
+    return out
+
+
+# === ADD-ONLY PATCH: ISC 1.0 Unified Checklist Summary (Non-Blocking Metadata) ===
+def build_isc_1_0_summary(payload):
+    if not isinstance(payload, dict):
+        return {}
+    side = str(payload.get("side") or "WAIT").upper()
+    want_bias = "BULLISH" if "BUY" in side else ("BEARISH" if "SELL" in side else None)
+
+    poi = payload.get("poi_msnr_context") if isinstance(payload.get("poi_msnr_context"), dict) else {}
+    smc = payload.get("smc_ict") if isinstance(payload.get("smc_ict"), dict) else {}
+    lit_qt = payload.get("isc_lit_qt_context") if isinstance(payload.get("isc_lit_qt_context"), dict) else {}
+    lit = lit_qt.get("lit") if isinstance(lit_qt.get("lit"), dict) else {}
+    qt = lit_qt.get("qt") if isinstance(lit_qt.get("qt"), dict) else {}
+
+    notes_txt = " ".join(str(x) for x in (payload.get("notes") or []))
+    why_txt = " ".join(str(x) for x in (payload.get("why_lines") or []))
+    combined = f"{notes_txt} {why_txt}"
+
+    msnr_ok = bool(poi.get("active_patterns"))
+    smc_ok = int(smc.get("score") or 0) >= 2 or str(smc.get("structure") or "") not in ("", "RANGE", "INSUFFICIENT_DATA")
+    lit_ok = bool(lit.get("detected"))
+    killzone_ok = ("Killzone" in combined) and ("Dead Rollover" not in combined)
+    smt_ok = ("SMT Divergence" in combined) or (bool(qt.get("quarter")) and (want_bias is None or poi.get("aligned_with_side") is not False))
+
+    pillars = {
+        "msnr_entry": msnr_ok,
+        "smc_structure": smc_ok,
+        "lit_inducement": lit_ok,
+        "ict_killzone": killzone_ok,
+        "qt_smt_confirmation": smt_ok,
+    }
+    passed = sum(1 for v in pillars.values() if v)
+    grade = "A_PLUS" if passed >= 4 else ("MODERATE" if passed >= 2 else "WAIT_CONFIRMATION")
+
+    return {
+        "framework": "ISC 1.0",
+        "pillars": pillars,
+        "passed_count": passed,
+        "total_pillars": 5,
+        "grade": grade,
+        "qt_quarter": qt.get("quarter"),
+        "active_msnr": poi.get("active_patterns") or [],
+    }
+
+
+def apply_isc_1_0_to_signal(payload):
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return payload
+    out = dict(payload)
+    summary = build_isc_1_0_summary(out)
+    out["isc_1_0_summary"] = summary
+    notes = out.get("notes")
+    if isinstance(notes, list):
+        tag = f"📘 ISC 1.0: {summary.get('passed_count', 0)}/5 ({summary.get('grade', 'WAIT_CONFIRMATION')})"
         if tag not in notes:
             out["notes"] = list(notes) + [tag]
     return out
