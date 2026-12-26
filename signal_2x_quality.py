@@ -428,3 +428,87 @@ def filter_good_limit_setup_only(payload: dict) -> dict:
         out["setup_status"] = "NO_GOOD_LIMIT"
 
     return out
+
+MSNR_LIMIT_PATTERNS = ("CLASSIC_A", "CLASSIC_V", "RBS_SBR", "QM", "OCL")
+
+
+def detect_msnr_limit_patterns(payload: dict, candles=None) -> dict:
+    if not isinstance(payload, dict):
+        return {"matched": [], "count": 0, "bonus_score": 0, "has_pattern": False}
+
+    blob = " ".join([
+        str(payload.get("poi_msnr") or ""),
+        str(payload.get("msnr") or ""),
+        str(payload.get("pattern") or ""),
+        str(payload.get("setup_type") or ""),
+        " ".join(str(x) for x in (payload.get("notes") or [])),
+        " ".join(str(x) for x in (payload.get("why_lines") or [])),
+    ]).upper()
+
+    matched = []
+    if "CLASSIC_A" in blob or "CLASSIC A" in blob:
+        matched.append("CLASSIC_A")
+    if "CLASSIC_V" in blob or "CLASSIC V" in blob:
+        matched.append("CLASSIC_V")
+    if any(k in blob for k in ("RBS X SBR", "RBS/SBR", "RBS_SBR", "RBS", "SBR")):
+        matched.append("RBS_SBR")
+    if any(k in blob for k in ("QUASIMODO", "[QM]", " QM", "QM_")):
+        matched.append("QM")
+    if "OCL" in blob:
+        matched.append("OCL")
+
+    # Lightweight structural fallback from OHLC candles if available
+    if isinstance(candles, list) and len(candles) >= 8:
+        try:
+            highs = [float(c.get("high", c.get("h"))) for c in candles[-12:]]
+            lows = [float(c.get("low", c.get("l"))) for c in candles[-12:]]
+            closes = [float(c.get("close", c.get("c"))) for c in candles[-12:]]
+            opens = [float(c.get("open", c.get("o"))) for c in candles[-12:]]
+
+            # Quasimodo (QM) approximation: higher high/lower low sweep then break back
+            if max(highs[-4:]) > max(highs[:-4]) and closes[-1] < min(lows[-5:-1]) and "QM" not in matched:
+                matched.append("QM")
+            if min(lows[-4:]) < min(lows[:-4]) and closes[-1] > max(highs[-5:-1]) and "QM" not in matched:
+                matched.append("QM")
+
+            # OCL approximation: last impulse candle body dominates prior range
+            last_body = abs(closes[-1] - opens[-1])
+            prev_range = max(highs[-4:-1]) - min(lows[-4:-1])
+            if prev_range > 0 and last_body >= 0.85 * prev_range and "OCL" not in matched:
+                matched.append("OCL")
+        except (TypeError, ValueError, KeyError):
+            pass
+
+    matched = list(dict.fromkeys(matched))
+    count = len(matched)
+    bonus = min(3, count * 1)
+    return {
+        "matched": matched,
+        "count": count,
+        "bonus_score": bonus,
+        "has_pattern": count > 0,
+        "allowed_patterns": list(MSNR_LIMIT_PATTERNS),
+    }
+
+
+def apply_msnr_limit_confluence(payload: dict, candles=None) -> dict:
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return payload
+
+    out = dict(payload)
+    det = detect_msnr_limit_patterns(out, candles=candles)
+    out["msnr_limit_confluence"] = det
+
+    q2x = dict(out.get("signal_2x_quality") or {})
+    base_score = int(q2x.get("score_2x") or 0)
+    q2x["msnr_patterns"] = det["matched"]
+    q2x["score_2x_with_msnr"] = base_score + int(det["bonus_score"])
+    out["signal_2x_quality"] = q2x
+
+    lq = dict(out.get("limit_quality") or {})
+    lq["msnr_matched"] = det["matched"]
+    lq["msnr_count"] = det["count"]
+    if det["count"] >= 2 and lq.get("grade") == "WATCH_LIMIT" and not lq.get("has_conflict"):
+        lq["grade"] = "A_PLUS_LIMIT"
+    out["limit_quality"] = lq
+    return out
