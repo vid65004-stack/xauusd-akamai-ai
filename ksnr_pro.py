@@ -2477,6 +2477,7 @@ def apply_v3_ultra_spec_metadata(payload, candles=None):
             },
             "multi_timeframe": mtf_matrix,
             "smart_limit_order_finder": smart_limit_plan,
+                "_apply_limit_quality_hook": True,
         },
     }
     return out
@@ -2637,3 +2638,28 @@ def apply_ksnr_spot_and_vol_rsi_guard(payload, min_vol_ratio=0.5, rsi_hi=75.0, r
 
 
 
+
+
+def _finalize_ksnr_limit_quality(payload, candles=None):
+    if not isinstance(payload, dict):
+        return payload
+    out = dict(payload)
+    out.pop("_apply_limit_quality_hook", None)
+    try:
+        from signal_2x_quality import (
+            apply_signal_2x_quality,
+            apply_msnr_limit_confluence,
+            evaluate_limit_quality,
+            enforce_quality_limit_only,
+            apply_symbol_limit_policy,
+            filter_good_limit_setup_only,
+        )
+        out = apply_signal_2x_quality(out, candles=candles)
+        out = apply_msnr_limit_confluence(out, candles=candles)
+        out["limit_quality"] = evaluate_limit_quality(out)
+        out = enforce_quality_limit_only(out, downgrade_to_wait=True)
+        out = apply_symbol_limit_policy(out)
+        out = filter_good_limit_setup_only(out)
+    except Exception as exc:
+        out["limit_quality_error"] = str(exc)
+    return out
