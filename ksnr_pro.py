@@ -1419,13 +1419,16 @@ def _ksnr_attach_limit_check_resp(resp):
     try:
         from flask import request
         import json as _json
-        if request.path.endswith("/api/ksnr_signal") and resp.mimetype == "application/json":
-            data = _json.loads(resp.get_data(as_text=True))
-            if isinstance(data, dict) and "ksnr_limit_check" not in data and "ksnr_limit_structure_check" in globals():
-                data["ksnr_limit_check"] = ksnr_limit_structure_check(data)
+        if "/api/ksnr_signal" in (request.path or ""):
+            raw = resp.get_data(as_text=True)
+            data = _json.loads(raw)
+            if isinstance(data, dict):
+                chk = ksnr_limit_structure_check(data) if "ksnr_limit_structure_check" in globals() else {"ksnr_limit_ok": None, "ksnr_limit_reason": "HELPER_MISSING", "ksnr_limit_score": None}
+                data["ksnr_limit_check"] = chk
                 resp.set_data(_json.dumps(data, ensure_ascii=False))
-    except Exception:
-        pass
+                resp.mimetype = "application/json"
+    except Exception as e:
+        resp.headers["X-Ksnr-Limit-Err"] = str(e)[:120]
     return resp
 
 def create_ksnr_blueprint(state, lock, broker_symbols=None):
