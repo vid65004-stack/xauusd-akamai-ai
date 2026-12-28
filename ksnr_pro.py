@@ -1415,6 +1415,34 @@ def _lock_limit_only(res, symbol, tf_label):
     return res
 
 
+def ksnr_limit_structure_check(payload: dict) -> dict:
+    """KSNR-only check for LIMIT setups (non-blocking if fields missing)."""
+    side = str((payload or {}).get("side") or "WAIT").upper()
+    if side not in ("BUY", "SELL"):
+        return {"ksnr_limit_ok": False, "ksnr_limit_reason": "WAIT", "ksnr_limit_score": 0}
+
+    bos = payload.get("bos_aligned")
+    idm = payload.get("idm_swept")
+    imb = payload.get("imb_overlap")
+    zone = payload.get("in_zone")
+
+    score = 0
+    missing = 0
+    for val, pts in ((bos, 30), (idm, 25), (imb, 20), (zone, 25)):
+        if val is True:
+            score += pts
+        elif val is None:
+            missing += 1
+
+    if missing == 4:
+        return {"ksnr_limit_ok": True, "ksnr_limit_reason": "UNVERIFIED_PASS", "ksnr_limit_score": None}
+
+    return {
+        "ksnr_limit_ok": score >= 50,
+        "ksnr_limit_reason": "OK" if score >= 50 else "WEAK_ZONE",
+        "ksnr_limit_score": score,
+    }
+
 def _ksnr_attach_limit_check_resp(resp):
     try:
         from flask import request
