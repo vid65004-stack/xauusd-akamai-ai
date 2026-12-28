@@ -2495,6 +2495,7 @@ def _apply_pro_ksnr_guard(res, symbol, tf_label="M15", cooldown_seconds=0, min_p
     out = dict(res)
     out["guard_status"] = "PASSED"
     out["guard_reason"] = "DISABLED"
+    if isinstance(out, dict) and "ksnr_limit_structure_check" in globals(): out.setdefault("ksnr_limit_check", ksnr_limit_structure_check(out))
     return out
 
 
