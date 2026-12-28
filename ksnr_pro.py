@@ -1419,36 +1419,7 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
     bp = Blueprint("ksnr_pro", __name__)
 
     @bp.route("/api/ksnr_signal")
-    
-def ksnr_limit_structure_check(payload: dict) -> dict:
-    """KSNR-only check for LIMIT setups (non-blocking if fields missing)."""
-    side = str((payload or {}).get("side") or "WAIT").upper()
-    if side not in ("BUY", "SELL"):
-        return {"ksnr_limit_ok": False, "ksnr_limit_reason": "WAIT", "ksnr_limit_score": 0}
-
-    bos = payload.get("bos_aligned")
-    idm = payload.get("idm_swept")
-    imb = payload.get("imb_overlap")
-    zone = payload.get("in_zone")
-
-    score = 0
-    missing = 0
-    for val, pts in ((bos, 30), (idm, 25), (imb, 20), (zone, 25)):
-        if val is True:
-            score += pts
-        elif val is None:
-            missing += 1
-
-    if missing == 4:
-        return {"ksnr_limit_ok": True, "ksnr_limit_reason": "UNVERIFIED_PASS", "ksnr_limit_score": None}
-
-    return {
-        "ksnr_limit_ok": score >= 50,
-        "ksnr_limit_reason": "OK" if score >= 50 else "WEAK_ZONE",
-        "ksnr_limit_score": score,
-    }
-
-def api_ksnr_signal():
+    def api_ksnr_signal():
         tf = (request.args.get("tf") or "M5").strip().upper()
         mode = (request.args.get("mode") or "scalping").strip().lower()
         strategy = (request.args.get("strategy") or "instant").strip().lower()
@@ -1462,13 +1433,7 @@ def api_ksnr_signal():
         res = _lock_limit_only(res, sym, tf)
         if '_finalize_ksnr_limit_quality' in globals():
             res = _finalize_ksnr_limit_quality(res)
-        try:
-            if isinstance(res, dict): res.setdefault("ksnr_limit_check", ksnr_limit_structure_check(res))
-            guarded = _apply_pro_ksnr_guard(res, sym, tf)
-        except Exception as _guard_err:
-            guarded = dict(res) if isinstance(res, dict) else {"ok": False, "side": "WAIT"}
-            guarded["guard_error"] = str(_guard_err)
-        return jsonify(guarded)
+        return jsonify(_apply_pro_ksnr_guard(res, sym, tf))
 
     _ac_pro_limit_lock = {}
 
