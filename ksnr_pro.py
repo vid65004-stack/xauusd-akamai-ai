@@ -1433,6 +1433,7 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         res = _lock_limit_only(res, sym, tf)
         if '_finalize_ksnr_limit_quality' in globals():
             res = _finalize_ksnr_limit_quality(res)
+        if isinstance(res, dict) and "ksnr_limit_structure_check" in globals(): res.setdefault("ksnr_limit_check", ksnr_limit_structure_check(res))
         return jsonify(_apply_pro_ksnr_guard(res, sym, tf))
 
     _ac_pro_limit_lock = {}
@@ -1487,6 +1488,7 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
             image_b64=image_b64, image_mime=image_mime, ai_model=ai_model, use_ai=use_ai
         )
         res = _lock_analyze_charts_limit(res, mt5_sym, disp_sym, tf)
+        if isinstance(res, dict) and "ksnr_limit_structure_check" in globals(): res.setdefault("ksnr_limit_check", ksnr_limit_structure_check(res))
         return jsonify(_apply_pro_ksnr_guard(res, mt5_sym, tf))
 
     _sig_4ai_cache = {}
@@ -1508,6 +1510,7 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         res = _build_chart_analyzer_limit(sym)
         if res.get("ok"):
             _ca_pro_cache[sym] = {"_ts": now_t, "data": res}
+        if isinstance(res, dict) and "ksnr_limit_structure_check" in globals(): res.setdefault("ksnr_limit_check", ksnr_limit_structure_check(res))
         return jsonify(res)
 
     @bp.route("/api/signal_4ai_check")
