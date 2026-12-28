@@ -1415,6 +1415,19 @@ def _lock_limit_only(res, symbol, tf_label):
     return res
 
 
+def _ksnr_attach_limit_check_resp(resp):
+    try:
+        from flask import request
+        import json as _json
+        if request.path.endswith("/api/ksnr_signal") and resp.mimetype == "application/json":
+            data = _json.loads(resp.get_data(as_text=True))
+            if isinstance(data, dict) and "ksnr_limit_check" not in data and "ksnr_limit_structure_check" in globals():
+                data["ksnr_limit_check"] = ksnr_limit_structure_check(data)
+                resp.set_data(_json.dumps(data, ensure_ascii=False))
+    except Exception:
+        pass
+    return resp
+
 def create_ksnr_blueprint(state, lock, broker_symbols=None):
     bp = Blueprint("ksnr_pro", __name__)
 
@@ -1607,6 +1620,7 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
             logger.warning("ksnr after_request guard skipped: %s", exc)
         return response
 
+    bp.after_request(_ksnr_attach_limit_check_resp)
     return bp
 
 
