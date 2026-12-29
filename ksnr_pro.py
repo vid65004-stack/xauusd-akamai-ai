@@ -85,7 +85,7 @@ def _htf_bias(symbol, tf_label):
 
 def _analyze_tf(symbol, tf_label, mode="scalping", strategy="instant", strong_only=True):
     tf = TF_MAP.get(tf_label.upper(), mt5.TIMEFRAME_M5)
-    rates = mt5.copy_rates_from_pos(symbol, tf, 0, 100)
+    rates = mt5.copy_rates_from_pos(symbol, tf, 1, 100)
     tick = mt5.symbol_info_tick(symbol)
     if rates is None or len(rates) < 35:
         return None
@@ -306,8 +306,7 @@ def _analyze_tf(symbol, tf_label, mode="scalping", strategy="instant", strong_on
             "scanned_at": now_ict,
         }
 
-    if side == "WAIT":
-        side = "BUY" if cur_close >= ema_fast else "SELL"
+    # [RED-3] disabled forced WAIT->BUY/SELL entry
 
     if strategy == "tight_sl":
         buf = max(0.25, atr * 0.22)
@@ -2659,7 +2658,7 @@ def normalize_xau_signal_rr(payload, atr=None, profile="terminal"):
     if risk <= 0:
         return out
 
-    if rew1 < risk * 1.05:
+    if rew1 < risk * 1.5:
         sl_d, tp1_d, tp2_d, tp3_d = _xau_sl_tp_distances_v2(atr or risk / 1.5, swing_dist=risk, profile=profile)
         if "BUY" in side:
             out["sl"] = round(entry_f - sl_d, 2)
@@ -3043,3 +3042,35 @@ def _finalize_ksnr_limit_quality(payload, candles=None):
         out["limit_quality_error"] = f"{type(exc).__name__}: {exc}"
     return out
 
+
+# === RED_1_5_SAFE_HELPERS ===
+def enforce_min_rr_levels(side: str, entry_price: float, sl_price: float, tp1: float, tp2: float | None = None, tp3: float | None = None, min_rr: float = 1.5) -> tuple[float, float | None, float | None]:
+    """Ensure TP1 distance is at least min_rr * SL distance without shrinking SL."""
+    side_u = (side or "").upper()
+    if side_u not in ("BUY", "SELL") or entry_price <= 0 or sl_price <= 0:
+        return tp1, tp2, tp3
+    risk = abs(entry_price - sl_price)
+    if risk <= 0:
+        return tp1, tp2, tp3
+    min_reward = risk * min_rr
+    if side_u == "BUY":
+        tp1_fixed = max(tp1, entry_price + min_reward)
+        tp2_fixed = max(tp2, tp1_fixed + risk * 0.5) if tp2 is not None else None
+        tp3_fixed = max(tp3, tp2_fixed + risk * 0.5) if (tp3 is not None and tp2_fixed is not None) else tp3
+    else:
+        tp1_fixed = min(tp1, entry_price - min_reward)
+        tp2_fixed = min(tp2, tp1_fixed - risk * 0.5) if tp2 is not None else None
+        tp3_fixed = min(tp3, tp2_fixed - risk * 0.5) if (tp3 is not None and tp2_fixed is not None) else tp3
+    return round(tp1_fixed, 5), (round(tp2_fixed, 5) if tp2_fixed is not None else None), (round(tp3_fixed, 5) if tp3_fixed is not None else None)
+
+def should_invalidate_lock(lock_side: str, new_side: str, spot: float, sl: float, tp1: float) -> bool:
+    """Invalidate lock on WAIT, opposite side, or SL/TP1 hit (unified rule)."""
+    ls = (lock_side or "").upper()
+    ns = (new_side or "").upper()
+    if ns not in ("BUY", "SELL") or ns != ls:
+        return True
+    if ls == "BUY" and (spot <= sl or spot >= tp1):
+        return True
+    if ls == "SELL" and (spot >= sl or spot <= tp1):
+        return True
+    return False
