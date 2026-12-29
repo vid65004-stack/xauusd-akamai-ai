@@ -1416,7 +1416,7 @@ def _lock_limit_only(res, symbol, tf_label):
 
 
 def ksnr_limit_structure_check(payload: dict) -> dict:
-    """Strict KSNR LIMIT check: no UNVERIFIED_PASS + live price vs entry zone check."""
+    """Strict KSNR LIMIT check with zone, conflict, and low-vol flags."""
     data = payload or {}
     side = str(data.get("side") or "WAIT").upper()
     if side not in ("BUY", "SELL"):
@@ -1425,6 +1425,8 @@ def ksnr_limit_structure_check(payload: dict) -> dict:
             "ksnr_limit_reason": "WAIT",
             "ksnr_limit_score": 0,
             "zone_status": "NO_SIDE",
+            "has_conflict": False,
+            "low_vol": False,
         }
 
     bos = data.get("bos_aligned")
@@ -1439,6 +1441,8 @@ def ksnr_limit_structure_check(payload: dict) -> dict:
             "ksnr_limit_reason": "UNVERIFIED_HOLD",
             "ksnr_limit_score": None,
             "zone_status": "MISSING_STRUCTURE",
+            "has_conflict": bool(data.get("has_conflict")),
+            "low_vol": False,
         }
 
     score = 0
@@ -1446,7 +1450,7 @@ def ksnr_limit_structure_check(payload: dict) -> dict:
         if val is True:
             score += pts
 
-    # ???????????? live ????? entry_low / entry_high ?????
+    # ???????????? live ??? entry_low / entry_high ?????
     zone_status = "UNKNOWN"
     zone_penalty = 0
     try:
@@ -1476,15 +1480,46 @@ def ksnr_limit_structure_check(payload: dict) -> dict:
     except Exception:
         zone_status = "PARSE_ERR"
 
-    adj_score = max(0, score - zone_penalty)
-    ok = adj_score >= 50 and zone_status not in ("PAST_ZONE",)
-    reason = "OK" if ok else ("ZONE_MISMATCH" if zone_status == "PAST_ZONE" else "WEAK_ZONE")
+    # ??????? conflict (??? CHOCH/LIT ????????)
+    has_conflict = bool(data.get("has_conflict"))
+    smc_ict = data.get("smc_ict") if isinstance(data.get("smc_ict"), dict) else {}
+    choch = str(smc_ict.get("choch") or data.get("choch") or "").upper()
+    if side == "BUY" and "BEAR" in choch:
+        has_conflict = True
+    if side == "SELL" and "BULL" in choch:
+        has_conflict = True
+
+    # ??????? low volume (< 0.50x)
+    vol_ratio = data.get("vol_ratio")
+    if vol_ratio is None and isinstance(data.get("unified_limit_plan"), dict):
+        vol_ratio = data["unified_limit_plan"].get("vol_ratio")
+    low_vol = False
+    try:
+        if vol_ratio is not None and float(vol_ratio) < 0.50:
+            low_vol = True
+    except Exception:
+        low_vol = False
+
+    penalty = zone_penalty + (15 if has_conflict else 0) + (10 if low_vol else 0)
+    adj_score = max(0, score - penalty)
+    ok = (adj_score >= 50) and (zone_status != "PAST_ZONE") and (not has_conflict)
+
+    if has_conflict:
+        reason = "CONFLICT_HOLD"
+    elif zone_status == "PAST_ZONE":
+        reason = "ZONE_MISMATCH"
+    elif low_vol and not ok:
+        reason = "LOW_VOL_HOLD"
+    else:
+        reason = "OK" if ok else "WEAK_ZONE"
 
     return {
         "ksnr_limit_ok": ok,
         "ksnr_limit_reason": reason,
         "ksnr_limit_score": adj_score,
         "zone_status": zone_status,
+        "has_conflict": has_conflict,
+        "low_vol": low_vol,
     }
 
 def _ksnr_attach_limit_check_resp(resp):
