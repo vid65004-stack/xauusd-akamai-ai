@@ -3037,6 +3037,16 @@ def _finalize_ksnr_limit_quality(payload, candles=None):
                 prev.update(lq)
                 out["limit_quality"] = prev
         out = build_unified_limit_order(out)
+        if isinstance(out, dict):
+            _cf = out.get("conflicts") or []
+            _has_cf = bool(_cf) or bool(out.get("has_conflict"))
+            _low_vol = bool(out.get("low_vol"))
+            if _has_cf or _low_vol:
+                out["limit_blocked_by_guard"] = True
+                out["limit_guard_reason"] = "CONFLICT_OR_LOW_VOL"
+                if isinstance(out.get("unified_limit_plan"), dict):
+                    out["unified_limit_plan"]["limit_eligible"] = False
+                    out["unified_limit_plan"]["blocked_reason"] = "CONFLICT_OR_LOW_VOL"
         out.pop("limit_quality_error", None)
     except Exception as exc:
         out["limit_quality_error"] = f"{type(exc).__name__}: {exc}"
