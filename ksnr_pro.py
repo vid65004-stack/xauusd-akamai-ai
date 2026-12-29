@@ -1416,31 +1416,75 @@ def _lock_limit_only(res, symbol, tf_label):
 
 
 def ksnr_limit_structure_check(payload: dict) -> dict:
-    """KSNR-only check for LIMIT setups (non-blocking if fields missing)."""
-    side = str((payload or {}).get("side") or "WAIT").upper()
+    """Strict KSNR LIMIT check: no UNVERIFIED_PASS + live price vs entry zone check."""
+    data = payload or {}
+    side = str(data.get("side") or "WAIT").upper()
     if side not in ("BUY", "SELL"):
-        return {"ksnr_limit_ok": False, "ksnr_limit_reason": "WAIT", "ksnr_limit_score": 0}
+        return {
+            "ksnr_limit_ok": False,
+            "ksnr_limit_reason": "WAIT",
+            "ksnr_limit_score": 0,
+            "zone_status": "NO_SIDE",
+        }
 
-    bos = payload.get("bos_aligned")
-    idm = payload.get("idm_swept")
-    imb = payload.get("imb_overlap")
-    zone = payload.get("in_zone")
+    bos = data.get("bos_aligned")
+    idm = data.get("idm_swept")
+    imb = data.get("imb_overlap")
+    zone = data.get("in_zone")
+
+    fields = (bos, idm, imb, zone)
+    if all(v is None for v in fields):
+        return {
+            "ksnr_limit_ok": False,
+            "ksnr_limit_reason": "UNVERIFIED_HOLD",
+            "ksnr_limit_score": None,
+            "zone_status": "MISSING_STRUCTURE",
+        }
 
     score = 0
-    missing = 0
     for val, pts in ((bos, 30), (idm, 25), (imb, 20), (zone, 25)):
         if val is True:
             score += pts
-        elif val is None:
-            missing += 1
 
-    if missing == 4:
-        return {"ksnr_limit_ok": True, "ksnr_limit_reason": "UNVERIFIED_PASS", "ksnr_limit_score": None}
+    # ???????????? live ????? entry_low / entry_high ?????
+    zone_status = "UNKNOWN"
+    zone_penalty = 0
+    try:
+        spot = data.get("price")
+        if spot is None and isinstance(data.get("entry"), dict):
+            spot = data["entry"].get("spot")
+        entry_low = data.get("entry_low")
+        entry_high = data.get("entry_high")
+        if entry_low is None and isinstance(data.get("entry"), dict):
+            entry_low = data["entry"].get("low")
+        if entry_high is None and isinstance(data.get("entry"), dict):
+            entry_high = data["entry"].get("high")
+
+        if spot is not None and entry_low is not None and entry_high is not None:
+            spot_f, lo_f, hi_f = float(spot), float(entry_low), float(entry_high)
+            if lo_f <= spot_f <= hi_f:
+                zone_status = "IN_ZONE"
+            elif side == "BUY" and spot_f < lo_f:
+                zone_status = "BELOW_LIMIT"
+                zone_penalty = 10
+            elif side == "SELL" and spot_f > hi_f:
+                zone_status = "ABOVE_LIMIT"
+                zone_penalty = 10
+            else:
+                zone_status = "PAST_ZONE"
+                zone_penalty = 15
+    except Exception:
+        zone_status = "PARSE_ERR"
+
+    adj_score = max(0, score - zone_penalty)
+    ok = adj_score >= 50 and zone_status not in ("PAST_ZONE",)
+    reason = "OK" if ok else ("ZONE_MISMATCH" if zone_status == "PAST_ZONE" else "WEAK_ZONE")
 
     return {
-        "ksnr_limit_ok": score >= 50,
-        "ksnr_limit_reason": "OK" if score >= 50 else "WEAK_ZONE",
-        "ksnr_limit_score": score,
+        "ksnr_limit_ok": ok,
+        "ksnr_limit_reason": reason,
+        "ksnr_limit_score": adj_score,
+        "zone_status": zone_status,
     }
 
 def _ksnr_attach_limit_check_resp(resp):
