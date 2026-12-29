@@ -3041,12 +3041,37 @@ def _finalize_ksnr_limit_quality(payload, candles=None):
             _cf = out.get("conflicts") or []
             _has_cf = bool(_cf) or bool(out.get("has_conflict"))
             _low_vol = bool(out.get("low_vol"))
-            if _has_cf or _low_vol:
+            _plan = out.get("unified_limit_plan") if isinstance(out.get("unified_limit_plan"), dict) else {}
+            _rr_raw = None
+            for _k in ("rr_to_tp1", "rr_tp1", "rr", "effective_rr", "risk_reward"):
+                _v = out.get(_k)
+                if _v is None:
+                    _v = _plan.get(_k)
+                if _v is not None:
+                    _rr_raw = _v
+                    break
+            try:
+                _rr_val = float(_rr_raw) if _rr_raw is not None else None
+            except (TypeError, ValueError):
+                _rr_val = None
+            _low_rr = (_rr_val is not None and _rr_val < 1.2)
+            if _has_cf or _low_vol or _low_rr:
+                if _low_rr and _low_vol:
+                    _reason = "LOW_RR_AND_LOW_VOL"
+                elif _low_rr:
+                    _reason = "LOW_RR"
+                elif _has_cf and _low_vol:
+                    _reason = "CONFLICT_AND_LOW_VOL"
+                elif _has_cf:
+                    _reason = "CONFLICT"
+                else:
+                    _reason = "LOW_VOL"
                 out["limit_blocked_by_guard"] = True
-                out["limit_guard_reason"] = "CONFLICT_OR_LOW_VOL"
+                out["limit_guard_reason"] = _reason
+                out["rr_guard_triggered"] = _low_rr
                 if isinstance(out.get("unified_limit_plan"), dict):
                     out["unified_limit_plan"]["limit_eligible"] = False
-                    out["unified_limit_plan"]["blocked_reason"] = "CONFLICT_OR_LOW_VOL"
+                    out["unified_limit_plan"]["blocked_reason"] = _reason
         out.pop("limit_quality_error", None)
     except Exception as exc:
         out["limit_quality_error"] = f"{type(exc).__name__}: {exc}"
