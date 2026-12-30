@@ -3009,6 +3009,62 @@ def build_unified_limit_order(payload: dict) -> dict:
     return out
 
 
+
+from datetime import datetime as _dt_sb
+from zoneinfo import ZoneInfo as _Zi_sb
+
+def evaluate_silver_bullet(
+    side: str,
+    spot: float | None = None,
+    fvg_bias: str | None = None,
+    swept_liquidity: bool = False,
+    adx_h1: float | None = None,
+    limit_blocked: bool = False,
+    now_utc: _dt_sb | None = None,
+) -> dict:
+    ny_now = (now_utc or _dt_sb.now(_Zi_sb("UTC"))).astimezone(_Zi_sb("America/New_York"))
+    hm = ny_now.hour * 60 + ny_now.minute
+
+    windows = [
+        ("LONDON_SB", 3 * 60, 4 * 60),
+        ("NY_AM_SB", 10 * 60, 11 * 60),
+        ("NY_PM_SB", 14 * 60, 15 * 60),
+    ]
+    active_window = next((name for name, s, e in windows if s <= hm < e), None)
+
+    s_norm = (side or "").upper()
+    f_norm = (fvg_bias or "").upper()
+    bias_ok = s_norm in ("BUY", "SELL") and f_norm == s_norm
+    trend_ok = (adx_h1 is None) or (adx_h1 >= 15.0)
+    in_window = active_window is not None
+
+    eligible = bool(in_window and bias_ok and swept_liquidity and trend_ok and not limit_blocked)
+
+    if not in_window:
+        status = "OFF_WINDOW"
+        note = f"{ny_now.strftime('%H:%M')} EST (outside SB windows)"
+    elif limit_blocked:
+        status = "BLOCKED_BY_GUARD"
+        note = f"{active_window} blocked by limit guard"
+    elif not trend_ok:
+        status = "WEAK_TREND"
+        note = f"{active_window} weak H1 ADX ({adx_h1})"
+    elif not (bias_ok and swept_liquidity):
+        status = "WATCH_SETUP"
+        note = f"{active_window} waiting sweep+FVG alignment"
+    else:
+        status = "ACTIVE_SETUP"
+        note = f"{active_window} {s_norm} FVG+sweep aligned"
+
+    return {
+        "active_window": active_window,
+        "ny_time": ny_now.strftime("%H:%M EST"),
+        "status": status,
+        "eligible": eligible,
+        "spot": spot,
+        "summary_line": f"Silver Bullet: {status} ? {note}",
+    }
+
 def _finalize_ksnr_limit_quality(payload, candles=None):
     if not isinstance(payload, dict):
         return payload
@@ -3075,7 +3131,31 @@ def _finalize_ksnr_limit_quality(payload, candles=None):
         out.pop("limit_quality_error", None)
     except Exception as exc:
         out["limit_quality_error"] = f"{type(exc).__name__}: {exc}"
-    return out
+    _sb = evaluate_silver_bullet(
+        side=out.get("side"),
+        spot=out.get("spot"),
+        fvg_bias=out.get("fvg_bias") or out.get("smc_bias"),
+        swept_liquidity=bool(out.get("sweep_detected") or out.get("liquidity_sweep")),
+        adx_h1=out.get("adx_h1"),
+        limit_blocked=bool(out.get("limit_blocked_by_guard")),
+    )
+    out["silver_bullet"] = _sb
+    _sb_line = _sb.get("summary_line") if isinstance(_sb, dict) else ""
+    if _sb_line:
+        _why = out.get("why")
+        if isinstance(_why, str) and _sb_line not in _why:
+            out["why"] = (_why + "\n" + _sb_line).strip()
+        _lsr = out.get("lsr_1_0_summary")
+        if isinstance(_lsr, str) and _sb_line not in _lsr:
+            out["lsr_1_0_summary"] = (_lsr + " | " + _sb_line).strip(" |")
+        if isinstance(out.get("limit_quality"), dict):
+            out["limit_quality"]["silver_bullet"] = _sb
+        if isinstance(out.get("chat_analysis"), dict):
+            out["chat_analysis"]["silver_bullet"] = _sb
+            _lines = out["chat_analysis"].setdefault("lines", [])
+            if isinstance(_lines, list):
+                _lines.append(_sb["summary_line"])
+        return out
 
 
 # === RED_1_5_SAFE_HELPERS ===
