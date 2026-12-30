@@ -955,7 +955,7 @@ def scan_symbol(sym_key, broker_sym, sym_cfg):
             timeframe="M15_M1",
             compute_fn=_compute_ca_locked,
             lock_ttl_sec=3600,
-            min_delta_move=6.0,
+            min_delta_move=999999.0,
         )
     if limit_hit_ca is not None:
         if info is not None:
