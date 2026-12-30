@@ -48,6 +48,7 @@ AI_BASE_URL = os.getenv("AI_BASE_URL", "https://openrouter.ai/api/v1/chat/comple
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 NEWS_CACHE_FILE = os.path.join(BASE_DIR, "news_cache.json")
 from market_news_wrapper import get_safe_calendar
+from limit_plan_lock import get_locked_limit_plan
 
 def _fetch_ff_calendar_payload() -> dict:
     import json
@@ -944,8 +945,18 @@ def scan_symbol(sym_key, broker_sym, sym_cfg):
                 sst["used_limits"].append(lp)
                 limit_hit_ca = dict(prev_ca)
                 prev_lp = None
-        sst["chart_analyzer"] = build_chart_analyzer(sym_key, m1, m5, m15, h1, tick, sym_cfg, digits, now_ts, sst["used_limits"], active_limit=prev_lp)
-
+        def _compute_ca_locked():
+            _ca = build_chart_analyzer(sym_key, m1, m5, m15, h1, tick, sym_cfg, digits, now_ts, sst["used_limits"], active_limit=prev_lp)
+            if isinstance(_ca, dict):
+                _ca.setdefault('spot', getattr(tick, 'bid', None) if tick is not None else None)
+            return _ca
+        sst["chart_analyzer"] = get_locked_limit_plan(
+            symbol=str(sym_key),
+            timeframe="M15_M1",
+            compute_fn=_compute_ca_locked,
+            lock_ttl_sec=3600,
+            min_delta_move=6.0,
+        )
     if limit_hit_ca is not None:
         if info is not None:
             acc_now = mt5.account_info()
