@@ -356,7 +356,32 @@ def grade_open_trades(sym_key, bid, ask, last_bar_high, last_bar_low, now_ts):
                 "closed_date": time.strftime("%d %b %Y", time.gmtime(now_ts)),
             }
             with lock:
-                state["closed_trades"].insert(0, closed_rec)
+                # --- DEDUP_CLOSED_TRADES_GUARD ---
+                _dedup_key = (
+                    str(closed_rec.get('symbol', '')).upper(),
+                    str(closed_rec.get('signal', '')).upper(),
+                    str(closed_rec.get('tf', '')).lower(),
+                    round(float(closed_rec.get('entry') or 0.0), 1),
+                    round(float(closed_rec.get('sl') or 0.0), 1),
+                    closed_rec.get('outcome'),
+                )
+                _recent_keys = [
+                    (
+                        str(r.get('symbol', '')).upper(),
+                        str(r.get('signal', '')).upper(),
+                        str(r.get('tf', '')).lower(),
+                        round(float(r.get('entry') or 0.0), 1),
+                        round(float(r.get('sl') or 0.0), 1),
+                        r.get('outcome'),
+                    )
+                    for r in state['closed_trades'][:25]
+                    if isinstance(r, dict)
+                ]
+                _ts_now = int(closed_rec.get('closed_ts') or 0)
+                _recent_ts = [int(r.get('closed_ts') or 0) for r in state['closed_trades'][:5] if isinstance(r, dict)]
+                _too_soon = any(abs(_ts_now - t) < 300 for t in _recent_ts if _ts_now and t)
+                if not (_dedup_key in _recent_keys and _too_soon):
+                    state["closed_trades"].insert(0, closed_rec)
         else:
             still_open.append(tr)
 
