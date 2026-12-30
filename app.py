@@ -47,6 +47,39 @@ AI_BASE_URL = os.getenv("AI_BASE_URL", "https://openrouter.ai/api/v1/chat/comple
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 NEWS_CACHE_FILE = os.path.join(BASE_DIR, "news_cache.json")
+from market_news_wrapper import get_safe_calendar
+
+def _fetch_ff_calendar_payload() -> dict:
+    import json
+    import urllib.request
+
+    req = urllib.request.Request(
+        NEWS_FEED_URL,
+        headers={"User-Agent": "Mozilla/5.0 (XAUUSD-Signal-Desk)"},
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    if isinstance(data, list):
+        return {"events": data, "source": "faireconomy"}
+    if isinstance(data, dict):
+        return data
+    return {"events": [], "source": "faireconomy"}
+
+
+def get_calendar_payload_safe(force_refresh: bool = False) -> dict:
+    payload = get_safe_calendar(
+        fetch_fn=_fetch_ff_calendar_payload,
+        force_refresh=force_refresh,
+    )
+    events = payload.get("events") if isinstance(payload.get("events"), list) else []
+    rate_limited = bool(payload.get("rate_limited", False))
+    if events and not rate_limited:
+        try:
+            save_news_cache(events, events, time.time())
+        except Exception:
+            pass
+    return payload
+
 TRACK_RECORD_FILE = os.path.join(BASE_DIR, "track_record.json")
 
 SYMBOL_CFGS = {
