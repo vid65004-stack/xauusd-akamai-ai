@@ -238,6 +238,20 @@ def send_telegram_text(text):
 
 
 def notify_telegram_async(res):
+    # --- NOTIFY_ASYNC_DEDUP_V4 ---
+    if isinstance(res, dict):
+        import time as _nt_time
+        sig = str(res.get('signal') or res.get('side') or '').upper()
+        if res.get('hard_blocked') or sig in ('', 'WAIT', 'HOLD', 'NONE'):
+            return False
+        sym = str(res.get('symbol') or 'UNKNOWN').upper()
+        tf = str(res.get('timeframe') or res.get('tf') or '').upper()
+        key = (sym, tf, sig)
+        cache = globals().setdefault('_NOTIFY_ASYNC_LAST', {})
+        now = _nt_time.time()
+        if (now - cache.get(key, 0.0)) < 900:
+            return False
+        cache[key] = now
     sym = res.get("symbol", "XAUUSD")
     icon = "🟢" if res["signal"] == "BUY" else "🔴"
     bias_map = {1: "Bullish", -1: "Bearish", 0: "Neutral"}
