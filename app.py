@@ -166,6 +166,34 @@ def load_track_record():
         pass
 
 
+# --- TRACK_RECORD_ANTI_DUP_V2 ---
+import time as _tr_time
+_TR_LAST_SEEN = {}
+
+def _should_save_track_record(payload: dict | None, cooldown_sec: int = 300, min_price_gap: float = 3.0) -> bool:
+    if not isinstance(payload, dict):
+        return True
+    sig = str(payload.get("signal") or payload.get("side") or "").upper()
+    if payload.get("hard_blocked") or sig in ("", "WAIT", "HOLD", "NONE"):
+        return False
+    sym = str(payload.get("symbol") or "UNKNOWN").upper()
+    tf = str(payload.get("timeframe") or payload.get("tf") or "").upper()
+    entry_raw = payload.get("entry") if payload.get("entry") is not None else payload.get("limit_price")
+    try:
+        entry_val = float(entry_raw) if entry_raw is not None else None
+    except (TypeError, ValueError):
+        entry_val = None
+    now = _tr_time.time()
+    key = (sym, tf, sig)
+    prev = _TR_LAST_SEEN.get(key)
+    if prev:
+        prev_ts, prev_entry = prev
+        if (now - prev_ts) < cooldown_sec:
+            if entry_val is None or prev_entry is None or abs(entry_val - prev_entry) < min_price_gap:
+                return False
+    _TR_LAST_SEEN[key] = (now, entry_val)
+    return True
+
 def save_track_record():
     with lock:
         payload = {
@@ -1034,7 +1062,8 @@ def scan_symbol(sym_key, broker_sym, sym_cfg):
                     "tp2_hit": False,
                     "opened_ts": now_ts,
                 })
-            save_track_record()
+            if not limit_sig.get('hard_blocked') and str(limit_sig.get('signal','')).upper() != 'WAIT':
+                save_track_record()
             if telegram_enabled():
                 notify_telegram_async(limit_sig)
 
@@ -1101,7 +1130,9 @@ def scan_symbol(sym_key, broker_sym, sym_cfg):
             })
 
     if res["signal"] != "WAIT":
-        save_track_record()
+        if not res.get('hard_blocked'):
+            if _should_save_track_record(locals().get('res')):
+                save_track_record()
         if telegram_enabled():
             notify_telegram_async(res)
 
