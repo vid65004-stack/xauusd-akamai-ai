@@ -239,6 +239,18 @@ def send_telegram_text(text):
 
 def notify_telegram_async(res):
     # --- NOTIFY_ASYNC_DEDUP_V4 ---
+    # --- CLEAN_SIGNAL_DEDUP_GUARD ---
+    if isinstance(res, dict):
+        import time as _sig_time
+        sig = str(res.get('signal') or res.get('side') or '').upper()
+        if res.get('hard_blocked') or sig in ('', 'WAIT', 'HOLD', 'NONE'):
+            return False
+        key = (str(res.get('symbol') or 'UNKNOWN').upper(), str(res.get('timeframe') or res.get('tf') or '').upper(), sig)
+        _cache = globals().setdefault('_SIGNAL_NOTIFY_LAST', {})
+        _now = _sig_time.time()
+        if (_now - _cache.get(key, 0.0)) < 900:
+            return False
+        _cache[key] = _now
     if isinstance(res, dict):
         import time as _nt_time
         sig = str(res.get('signal') or res.get('side') or '').upper()
