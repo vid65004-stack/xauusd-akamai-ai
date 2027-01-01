@@ -1156,7 +1156,7 @@ def scan_symbol(sym_key, broker_sym, sym_cfg):
             })
 
     if res["signal"] != "WAIT":
-        if not res.get('hard_blocked'):
+        if not res.get('hard_blocked') and allow_session_signal_log(res):
             if _should_save_track_record(locals().get('res')):
                 save_track_record()
         if telegram_enabled():
