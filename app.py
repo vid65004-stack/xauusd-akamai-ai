@@ -1574,3 +1574,93 @@ if __name__ == "__main__":
     start_daily_journal_pro(state, lock)
     threading.Thread(target=scan_forever, daemon=True).start()
     app.run(host="127.0.0.1", port=5000, debug=False)
+
+# --- V2_2_UPGRADE_DUPLICATE_PROTECTION ---
+def _is_trade_still_open_v22(sym: str, side: str, entry_px: float, gap: float) -> bool:
+    try:
+        with lock:
+            opens = list(state.get('open_trades', []))
+    except Exception:
+        return False
+    for tr in opens:
+        if not isinstance(tr, dict):
+            continue
+        if str(tr.get('symbol') or '').upper().strip() != sym:
+            continue
+        if str(tr.get('signal') or '').upper().strip() != side:
+            continue
+        try:
+            tr_px = float(tr.get('entry') or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if abs(entry_px - tr_px) < gap:
+            return True
+    return False
+
+def _was_recently_closed_v22(sym: str, side: str, entry_px: float, gap: float, max_age_sec: int = 3600) -> bool:
+    import time as _t
+    now = _t.time()
+    try:
+        with lock:
+            closed = list(state.get('closed_trades', []))[:15]
+    except Exception:
+        return False
+    for tr in closed:
+        if not isinstance(tr, dict):
+            continue
+        if str(tr.get('symbol') or '').upper().strip() != sym:
+            continue
+        if str(tr.get('signal') or '').upper().strip() != side:
+            continue
+        try:
+            tr_px = float(tr.get('entry') or 0.0)
+            c_ts = float(tr.get('closed_ts') or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if abs(entry_px - tr_px) < gap and (now - c_ts) < max_age_sec:
+            return True
+    return False
+
+def allow_history_signal_v21(entry: dict, cooldown_sec: int = 900, history_deque=None) -> bool:
+    import time as _t
+    if not isinstance(entry, dict):
+        return False
+    sym = str(entry.get('symbol') or 'XAUUSD').upper().strip()
+    side = str(entry.get('signal') or entry.get('side') or '').upper().strip()
+    if side not in ('BUY', 'SELL') or entry.get('hard_blocked'):
+        return False
+    tf = str(entry.get('timeframe') or entry.get('tf') or 'M5').upper().strip()
+    raw_px = entry.get('entry') if entry.get('entry') is not None else entry.get('limit_price')
+    try:
+        px = float(raw_px)
+    except (TypeError, ValueError):
+        return False
+    gap = max(3.0, abs(px) * 0.005) if ('XAU' not in sym and 'GOLD' not in sym) else 3.0
+    # 1. Block duplicate while an identical trade is still OPEN
+    if _is_trade_still_open_v22(sym, side, px, gap):
+        return False
+    # 2. If old trade was closed by TP/SL, allow a fresh setup immediately
+    closed_ok = _was_recently_closed_v22(sym, side, px, gap)
+    bucket = round(round(px / gap) * gap, 2) if px > 0 else 0.0
+    key = (sym, side, tf, bucket)
+    now = _t.time()
+    store = globals().setdefault('_HISTORY_SEEN_V22', {})
+    prev_ts = store.get(key, 0.0)
+    if not closed_ok and (now - prev_ts) < cooldown_sec:
+        return False
+    if not closed_ok and history_deque is not None:
+        for item in list(history_deque)[:20]:
+            if not isinstance(item, dict):
+                continue
+            if (str(item.get('symbol') or '').upper().strip() == sym
+                and str(item.get('signal') or item.get('side') or '').upper().strip() == side
+                and str(item.get('timeframe') or item.get('tf') or 'M5').upper().strip() == tf):
+                try:
+                    prev_px = float(item.get('entry') or 0.0)
+                    prev_ts_item = float(item.get('generated_ts') or 0.0)
+                except (TypeError, ValueError):
+                    continue
+                if abs(px - prev_px) < gap and (now - prev_ts_item) < cooldown_sec:
+                    return False
+    store[key] = now
+    return True
