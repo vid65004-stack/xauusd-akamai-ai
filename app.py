@@ -1071,9 +1071,9 @@ def scan_symbol(sym_key, broker_sym, sym_cfg):
             "news_tag": None,
         }
         allowed_limit = (
-            not limit_sig.get("hard_blocked")
-            and str(limit_sig.get("signal", "")).upper() in ("BUY", "SELL")
+            is_strong_signal_v1(limit_sig, min_score=5, min_atr=0.50)
             and allow_session_signal_log(limit_sig)
+            and allow_history_signal_v21(limit_sig, history_deque=state["history"])
         )
         with lock:
             sst["latest"] = limit_sig
@@ -1144,9 +1144,9 @@ def scan_symbol(sym_key, broker_sym, sym_cfg):
         res.update(lv, lots=lots, risk_pct=risk)
 
     allowed_res = (
-        res["signal"] != "WAIT"
-        and not res.get("hard_blocked")
+        is_strong_signal_v1(res, min_score=4, min_atr=0.50)
         and allow_session_signal_log(res)
+        and allow_history_signal_v21(res, history_deque=state["history"])
     )
 
     with lock:
@@ -1537,6 +1537,41 @@ app.register_blueprint(create_ksnr_blueprint(state, lock, BROKER_SYMBOLS))
 
 
 # --- GLOBAL_BURST_CAP_V3 ---
+
+
+# --- STRONG_SIGNAL_GATE_V1 ---
+def is_strong_signal_v1(entry: dict, min_score: int = 4, min_atr: float = 0.50) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    if entry.get('hard_blocked'):
+        return False
+    side = str(entry.get('signal') or entry.get('side') or '').upper().strip()
+    if side not in ('BUY', 'SELL'):
+        return False
+    try:
+        bull = int(entry.get('bull_score') or 0)
+        bear = int(entry.get('bear_score') or 0)
+    except (TypeError, ValueError):
+        bull = bear = 0
+    score = bull if side == 'BUY' else bear
+    if score < min_score:
+        return False
+    sym = str(entry.get('symbol') or 'XAUUSD').upper().strip()
+    try:
+        atr_val = float(entry.get('atr') or 0.0)
+    except (TypeError, ValueError):
+        atr_val = 0.0
+    if ('XAU' in sym or 'GOLD' in sym) and atr_val > 0 and atr_val < min_atr:
+        return False
+    htf = entry.get('htf_bias')
+    has_news = bool(entry.get('news_tag'))
+    if not has_news:
+        if side == 'BUY' and htf == -1:
+            return False
+        if side == 'SELL' and htf == 1:
+            return False
+    return True
+
 def allow_session_signal_log(entry: dict, cooldown_sec: int = 900, max_per_min_all: int = 3) -> bool:
     import time as _t
     if not isinstance(entry, dict):
