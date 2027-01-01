@@ -50,10 +50,8 @@ NEWS_CACHE_FILE = os.path.join(BASE_DIR, "news_cache.json")
 from market_news_wrapper import get_safe_calendar
 from limit_plan_lock import get_locked_limit_plan
 
-def _fetch_ff_calendar_payload() -> dict:
-    import json
-    import urllib.request
 
+def _fetch_ff_calendar_payload() -> dict:
     req = urllib.request.Request(
         NEWS_FEED_URL,
         headers={"User-Agent": "Mozilla/5.0 (XAUUSD-Signal-Desk)"},
@@ -80,6 +78,7 @@ def get_calendar_payload_safe(force_refresh: bool = False) -> dict:
         except Exception:
             pass
     return payload
+
 
 TRACK_RECORD_FILE = os.path.join(BASE_DIR, "track_record.json")
 
@@ -170,6 +169,7 @@ def load_track_record():
 import time as _tr_time
 _TR_LAST_SEEN = {}
 
+
 def _should_save_track_record(payload: dict | None, cooldown_sec: int = 300, min_price_gap: float = 3.0) -> bool:
     if not isinstance(payload, dict):
         return True
@@ -193,6 +193,7 @@ def _should_save_track_record(payload: dict | None, cooldown_sec: int = 300, min
                 return False
     _TR_LAST_SEEN[key] = (now, entry_val)
     return True
+
 
 def save_track_record():
     with lock:
@@ -237,33 +238,33 @@ def send_telegram_text(text):
         return False, str(exc)
 
 
+def _should_notify_telegram(res: dict, cooldown_sec: int = 900) -> bool:
+    if not isinstance(res, dict):
+        return False
+    sig = str(res.get("signal") or res.get("side") or "").upper()
+    if res.get("hard_blocked") or sig in ("", "WAIT", "HOLD", "NONE"):
+        return False
+    sym = str(res.get("symbol") or "UNKNOWN").upper()
+    tf = str(res.get("timeframe") or res.get("tf") or "").upper()
+    bar_ts = res.get("bar_ts")
+    try:
+        entry_bucket = round(float(res.get("entry") or 0.0), 1)
+    except (TypeError, ValueError):
+        entry_bucket = 0.0
+    key = (sym, tf, sig, bar_ts, entry_bucket)
+    cache = globals().setdefault("_NOTIFY_ASYNC_LAST", {})
+    now = time.time()
+    last_ts = cache.get(key, 0.0)
+    if (now - last_ts) < cooldown_sec:
+        return False
+    cache[key] = now
+    return True
+
+
 def notify_telegram_async(res):
-    # --- NOTIFY_ASYNC_DEDUP_V4 ---
-    # --- CLEAN_SIGNAL_DEDUP_GUARD ---
-    if isinstance(res, dict):
-        import time as _sig_time
-        sig = str(res.get('signal') or res.get('side') or '').upper()
-        if res.get('hard_blocked') or sig in ('', 'WAIT', 'HOLD', 'NONE'):
-            return False
-        key = (str(res.get('symbol') or 'UNKNOWN').upper(), str(res.get('timeframe') or res.get('tf') or '').upper(), sig)
-        _cache = globals().setdefault('_SIGNAL_NOTIFY_LAST', {})
-        _now = _sig_time.time()
-        if (_now - _cache.get(key, 0.0)) < 900:
-            return False
-        _cache[key] = _now
-    if isinstance(res, dict):
-        import time as _nt_time
-        sig = str(res.get('signal') or res.get('side') or '').upper()
-        if res.get('hard_blocked') or sig in ('', 'WAIT', 'HOLD', 'NONE'):
-            return False
-        sym = str(res.get('symbol') or 'UNKNOWN').upper()
-        tf = str(res.get('timeframe') or res.get('tf') or '').upper()
-        key = (sym, tf, sig)
-        cache = globals().setdefault('_NOTIFY_ASYNC_LAST', {})
-        now = _nt_time.time()
-        if (now - cache.get(key, 0.0)) < 900:
-            return False
-        cache[key] = now
+    # --- NOTIFY_ASYNC_DEDUP_V5 (single guard) ---
+    if not _should_notify_telegram(res):
+        return False
     sym = res.get("symbol", "XAUUSD")
     icon = "🟢" if res["signal"] == "BUY" else "🔴"
     bias_map = {1: "Bullish", -1: "Bearish", 0: "Neutral"}
@@ -291,6 +292,7 @@ def notify_telegram_async(res):
             state["telegram_error"] = None if ok else err
 
     threading.Thread(target=_worker, daemon=True).start()
+    return True
 
 
 def notify_breakeven_async(sym, side, tp1, entry):
@@ -357,7 +359,8 @@ def grade_open_trades(sym_key, bid, ask, last_bar_high, last_bar_low, now_ts):
                 tr["sl"] = tr["entry"]
                 sl = tr["sl"]
                 changed = True
-                if telegram_enabled():
+                if telegram_enabled() and not tr.get("be_notified"):
+                    tr["be_notified"] = True
                     notify_breakeven_async(sym_key, side, tp1, tr["entry"])
             if tp2 is not None and hi >= tp2 and not tr.get("tp2_hit"):
                 tr["tp2_hit"] = True
@@ -377,7 +380,8 @@ def grade_open_trades(sym_key, bid, ask, last_bar_high, last_bar_low, now_ts):
                 tr["sl"] = tr["entry"]
                 sl = tr["sl"]
                 changed = True
-                if telegram_enabled():
+                if telegram_enabled() and not tr.get("be_notified"):
+                    tr["be_notified"] = True
                     notify_breakeven_async(sym_key, side, tp1, tr["entry"])
             if tp2 is not None and lo <= tp2 and not tr.get("tp2_hit"):
                 tr["tp2_hit"] = True
@@ -676,7 +680,6 @@ def process_news_signals(now_ts, bias, m1, tick, info, acc):
             m5_b = xau_lat.get("m5_bias", 0) if xau_lat else 0
             atr_now = xau_lat.get("atr", 0.0) if xau_lat else 0.0
 
-            # 5-factor News-Hour Analysis
             factors = 0
             bullets = []
             f_val = parse_num(next_release.get("forecast"))
@@ -827,7 +830,6 @@ def build_fundamental_summary(all_events, now_ts, next_release):
 def build_chart_analyzer(sym_key, m1, m5, m15, h1, tick, s, digits, now_ts, used_limits=None, active_limit=None):
     """Top-down analysis: M15 Trend & Key Zone -> M1 Entry trigger (XAUUSD)."""
     min_a = 2.00
-    min_gap = 1.50
     sl_min = 10.00
     sl_max = 15.00
     used_tol = 1.00
@@ -844,12 +846,6 @@ def build_chart_analyzer(sym_key, m1, m5, m15, h1, tick, s, digits, now_ts, used
     m5_str = "M5 bullish" if m5_bias == 1 else "M5 bearish" if m5_bias == -1 else "M5 neutral"
     cur_price = round((tick.bid + tick.ask) / 2.0, digits)
     used = list(used_limits or [])
-
-    m1_o, m1_h, m1_l, m1_c = m1["open"][-1], m1["high"][-1], m1["low"][-1], m1["close"][-1]
-    m1_rng = max(m1_h - m1_l, 0.01)
-    m1_body_ok = abs(m1_c - m1_o) / m1_rng >= s.min_body_ratio
-    m1_bull = m1_body_ok and m1_c > m1_o and m1_c > ema(m1["close"], s.ema_fast)[-1]
-    m1_bear = m1_body_ok and m1_c < m1_o and m1_c < ema(m1["close"], s.ema_fast)[-1]
 
     def wait_card(msg):
         return {
@@ -914,8 +910,8 @@ def build_chart_analyzer(sym_key, m1, m5, m15, h1, tick, s, digits, now_ts, used
             if c[i - 2] > o_m15[i - 2]:
                 sell_cands.append((round((o_m15[i - 2] + h[i - 2]) / 2.0, digits), "M15 SMC Bearish Order Block", 3))
 
-    b_px, b_why, b_rank = pick_clear_limit(buy_cands, True)
-    s_px, s_why, s_rank = pick_clear_limit(sell_cands, False)
+    b_px, b_why, _ = pick_clear_limit(buy_cands, True)
+    s_px, s_why, _ = pick_clear_limit(sell_cands, False)
 
     if m15_bias == 1:
         if b_px is None:
@@ -963,7 +959,6 @@ def find_broker_symbols():
         if mt5.symbol_select(name, True):
             found["XAUUSD"] = name
             break
-
     return found
 
 
@@ -1024,11 +1019,13 @@ def scan_symbol(sym_key, broker_sym, sym_cfg):
                 sst["used_limits"].append(lp)
                 limit_hit_ca = dict(prev_ca)
                 prev_lp = None
+
         def _compute_ca_locked():
             _ca = build_chart_analyzer(sym_key, m1, m5, m15, h1, tick, sym_cfg, digits, now_ts, sst["used_limits"], active_limit=prev_lp)
             if isinstance(_ca, dict):
-                _ca.setdefault('spot', getattr(tick, 'bid', None) if tick is not None else None)
+                _ca.setdefault("spot", getattr(tick, "bid", None) if tick is not None else None)
             return _ca
+
         sst["chart_analyzer"] = get_locked_limit_plan(
             symbol=str(sym_key),
             timeframe="M15_M1",
@@ -1036,44 +1033,51 @@ def scan_symbol(sym_key, broker_sym, sym_cfg):
             lock_ttl_sec=3600,
             min_delta_move=999999.0,
         )
-    if limit_hit_ca is not None:
-        if info is not None:
-            acc_now = mt5.account_info()
-            eq = acc_now.equity if acc_now is not None else 1000.0
-            l_side = limit_hit_ca["side"]
-            l_entry = round(tick.ask if l_side == "BUY" else tick.bid, digits)
-            l_sl = limit_hit_ca["sl"]
-            l_lots, l_risk = lot_size(
-                eq, sym_cfg.risk_pct, l_entry, l_sl,
-                info.trade_contract_size, info.volume_min, info.volume_max, info.volume_step,
-            )
-            l_atr = atr(m1["high"], m1["low"], m1["close"], sym_cfg.atr_period)[-1]
-            l_bias = htf_bias(m15, sym_cfg)
-            l_m5 = htf_bias(m5, sym_cfg)
-            limit_sig = {
-                "symbol": sym_key,
-                "signal": l_side,
-                "entry": l_entry,
-                "sl": l_sl,
-                "tp1": limit_hit_ca["tp1"],
-                "tp2": limit_hit_ca["tp2"],
-                "tp3": limit_hit_ca["tp3"],
-                "lots": l_lots,
-                "risk_pct": l_risk,
-                "atr": l_atr,
-                "bull_score": 5 if l_side == "BUY" else 0,
-                "bear_score": 5 if l_side == "SELL" else 0,
-                "htf_bias": l_bias,
-                "m5_bias": l_m5,
-                "reason": f"LIMIT HIT @ ${limit_hit_ca['limit_price']:,.2f}: {limit_hit_ca['note']}",
-                "bar_ts": bar,
-                "bar": time.strftime("%H:%M", time.gmtime(bar)),
-                "generated_ts": now_ts,
-                "generated_at": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now_ts)),
-                "news_tag": None,
-            }
-            with lock:
-                sst["latest"] = limit_sig
+
+    if limit_hit_ca is not None and info is not None:
+        acc_now = mt5.account_info()
+        eq = acc_now.equity if acc_now is not None else 1000.0
+        l_side = limit_hit_ca["side"]
+        l_entry = round(tick.ask if l_side == "BUY" else tick.bid, digits)
+        l_sl = limit_hit_ca["sl"]
+        l_lots, l_risk = lot_size(
+            eq, sym_cfg.risk_pct, l_entry, l_sl,
+            info.trade_contract_size, info.volume_min, info.volume_max, info.volume_step,
+        )
+        l_atr = atr(m1["high"], m1["low"], m1["close"], sym_cfg.atr_period)[-1]
+        l_bias = htf_bias(m15, sym_cfg)
+        l_m5 = htf_bias(m5, sym_cfg)
+        limit_sig = {
+            "symbol": sym_key,
+            "timeframe": "M1",
+            "signal": l_side,
+            "entry": l_entry,
+            "sl": l_sl,
+            "tp1": limit_hit_ca["tp1"],
+            "tp2": limit_hit_ca["tp2"],
+            "tp3": limit_hit_ca["tp3"],
+            "lots": l_lots,
+            "risk_pct": l_risk,
+            "atr": l_atr,
+            "bull_score": 5 if l_side == "BUY" else 0,
+            "bear_score": 5 if l_side == "SELL" else 0,
+            "htf_bias": l_bias,
+            "m5_bias": l_m5,
+            "reason": f"LIMIT HIT @ ${limit_hit_ca['limit_price']:,.2f}: {limit_hit_ca['note']}",
+            "bar_ts": bar,
+            "bar": time.strftime("%H:%M", time.gmtime(bar)),
+            "generated_ts": now_ts,
+            "generated_at": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now_ts)),
+            "news_tag": None,
+        }
+        allowed_limit = (
+            not limit_sig.get("hard_blocked")
+            and str(limit_sig.get("signal", "")).upper() in ("BUY", "SELL")
+            and allow_session_signal_log(limit_sig)
+        )
+        with lock:
+            sst["latest"] = limit_sig
+            if allowed_limit:
                 sst["last_signal_ts"] = bar
                 state["history"].appendleft(limit_sig)
                 state["open_trades"].append({
@@ -1086,12 +1090,13 @@ def scan_symbol(sym_key, broker_sym, sym_cfg):
                     "tp3": limit_hit_ca["tp3"],
                     "tp1_hit": False,
                     "tp2_hit": False,
+                    "be_notified": False,
                     "opened_ts": now_ts,
                 })
-            if not limit_sig.get('hard_blocked') and str(limit_sig.get('signal','')).upper() != 'WAIT':
-                save_track_record()
-            if telegram_enabled():
-                notify_telegram_async(limit_sig)
+        if allowed_limit and _should_save_track_record(limit_sig):
+            save_track_record()
+        if allowed_limit and telegram_enabled():
+            notify_telegram_async(limit_sig)
 
     m5_bar = m5["time"]
     with lock:
@@ -1120,6 +1125,7 @@ def scan_symbol(sym_key, broker_sym, sym_cfg):
     res = evaluate(m5, h1, sym_cfg, last_signal_ts=last_sig_ts, news_mode=is_news_mode, m5=m15)
     res = apply_strict_safety_filters(res)
     res["symbol"] = sym_key
+    res["timeframe"] = "M5"
     res["bar_ts"] = m5_bar
     res["bar"] = time.strftime("%H:%M", time.gmtime(m5_bar))
     res["generated_ts"] = now_ts
@@ -1137,9 +1143,15 @@ def scan_symbol(sym_key, broker_sym, sym_cfg):
         )
         res.update(lv, lots=lots, risk_pct=risk)
 
+    allowed_res = (
+        res["signal"] != "WAIT"
+        and not res.get("hard_blocked")
+        and allow_session_signal_log(res)
+    )
+
     with lock:
         sst["latest"] = res
-        if res["signal"] != "WAIT":
+        if allowed_res:
             sst["last_signal_ts"] = m5_bar
             state["history"].appendleft(res)
             state["open_trades"].append({
@@ -1152,13 +1164,13 @@ def scan_symbol(sym_key, broker_sym, sym_cfg):
                 "tp3": res["tp3"],
                 "tp1_hit": False,
                 "tp2_hit": False,
+                "be_notified": False,
                 "opened_ts": now_ts,
             })
 
-    if res["signal"] != "WAIT":
-        if not res.get('hard_blocked') and allow_session_signal_log(res):
-            if _should_save_track_record(locals().get('res')):
-                save_track_record()
+    if allowed_res:
+        if _should_save_track_record(res):
+            save_track_record()
         if telegram_enabled():
             notify_telegram_async(res)
 
@@ -1327,7 +1339,6 @@ def api_chat():
         sym_key = "XAUUSD"
     q = raw_q.lower()
     now = time.time()
-    now_ts = int(now)
 
     with lock:
         sst = state["symbols"][sym_key]
@@ -1525,6 +1536,28 @@ from ksnr_pro import create_ksnr_blueprint
 app.register_blueprint(create_ksnr_blueprint(state, lock, BROKER_SYMBOLS))
 
 
+# --- GLOBAL_BURST_CAP_V3 ---
+def allow_session_signal_log(entry: dict, cooldown_sec: int = 900, max_per_min_all: int = 3) -> bool:
+    import time as _t
+    if not isinstance(entry, dict):
+        return False
+    sym = str(entry.get("symbol") or "").upper().strip()
+    side = str(entry.get("signal") or entry.get("side") or "").upper().strip()
+    if side not in ("BUY", "SELL") or not sym:
+        return False
+    now = _t.time()
+    by_sym = globals().setdefault("_SIG_LAST_BY_SYM", {})
+    if (now - by_sym.get(sym, 0.0)) < cooldown_sec:
+        return False
+    ring = globals().setdefault("_SIG_GLOBAL_TS", [])
+    ring[:] = [t for t in ring if (now - t) < 60.0]
+    if len(ring) >= max_per_min_all:
+        return False
+    by_sym[sym] = now
+    ring.append(now)
+    return True
+
+
 if __name__ == "__main__":
     if not mt5.initialize():
         raise SystemExit(f"MT5 did not start: {mt5.last_error()}. Open MetaTrader 5 and log in first.")
@@ -1541,24 +1574,3 @@ if __name__ == "__main__":
     start_daily_journal_pro(state, lock)
     threading.Thread(target=scan_forever, daemon=True).start()
     app.run(host="127.0.0.1", port=5000, debug=False)
-
-# --- GLOBAL_BURST_CAP_V3 ---
-def allow_session_signal_log(entry: dict, cooldown_sec: int = 900, max_per_min_all: int = 3) -> bool:
-    import time as _t
-    if not isinstance(entry, dict):
-        return False
-    sym = str(entry.get('symbol') or '').upper().strip()
-    side = str(entry.get('signal') or entry.get('side') or '').upper().strip()
-    if side not in ('BUY', 'SELL') or not sym:
-        return False
-    now = _t.time()
-    by_sym = globals().setdefault('_SIG_LAST_BY_SYM', {})
-    if (now - by_sym.get(sym, 0.0)) < cooldown_sec:
-        return False
-    ring = globals().setdefault('_SIG_GLOBAL_TS', [])
-    ring[:] = [t for t in ring if (now - t) < 60.0]
-    if len(ring) >= max_per_min_all:
-        return False
-    by_sym[sym] = now
-    ring.append(now)
-    return True
