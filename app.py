@@ -1541,3 +1541,24 @@ if __name__ == "__main__":
     start_daily_journal_pro(state, lock)
     threading.Thread(target=scan_forever, daemon=True).start()
     app.run(host="127.0.0.1", port=5000, debug=False)
+
+# --- GLOBAL_BURST_CAP_V3 ---
+def allow_session_signal_log(entry: dict, cooldown_sec: int = 900, max_per_min_all: int = 3) -> bool:
+    import time as _t
+    if not isinstance(entry, dict):
+        return False
+    sym = str(entry.get('symbol') or '').upper().strip()
+    side = str(entry.get('signal') or entry.get('side') or '').upper().strip()
+    if side not in ('BUY', 'SELL') or not sym:
+        return False
+    now = _t.time()
+    by_sym = globals().setdefault('_SIG_LAST_BY_SYM', {})
+    if (now - by_sym.get(sym, 0.0)) < cooldown_sec:
+        return False
+    ring = globals().setdefault('_SIG_GLOBAL_TS', [])
+    ring[:] = [t for t in ring if (now - t) < 60.0]
+    if len(ring) >= max_per_min_all:
+        return False
+    by_sym[sym] = now
+    ring.append(now)
+    return True
