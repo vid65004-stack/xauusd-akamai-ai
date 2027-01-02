@@ -1070,7 +1070,7 @@ def scan_symbol(sym_key, broker_sym, sym_cfg):
             "generated_at": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now_ts)),
             "news_tag": None,
         }
-        allowed_limit = can_publish_signal_v3(limit_sig, min_score=STRONG_MIN_SCORE)
+        allowed_limit = can_publish_signal_v3(limit_sig, min_score=LIMIT_MIN_SCORE)
         with lock:
             sst["latest"] = limit_sig
             if allowed_limit:
@@ -1587,7 +1587,8 @@ def allow_session_signal_log(entry: dict, cooldown_sec: int = 900, max_per_min_a
 
 # --- SIGNAL_DEDUP_V3: one gate = strong only + no repeats ---
 # Defined above the main block so it is loaded when the scanner thread starts.
-STRONG_MIN_SCORE = 5            # minimum bull/bear score for an M5 or M1 signal (M5 was 4)
+STRONG_MIN_SCORE = 8            # M5 minimum score (signal_engine.evaluate already needs 6)
+LIMIT_MIN_SCORE = 5             # M1 limit hits carry a fixed score of 5, so keep this at 5
 SIGNAL_COOLDOWN_SEC = 1800      # same symbol + side: no repeat for 30 minutes...
 SIGNAL_NEW_SETUP_GAP = 10.0     # ...unless price has moved at least this far (USD for XAUUSD)
 _SIGNAL_LAST_PUB = {}           # (symbol, side) -> (unix_ts, entry) of the last published signal
