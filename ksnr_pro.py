@@ -3421,3 +3421,51 @@ def create_ksnr_blueprint(state, lock, broker_symbols=None):
         _KJ_STARTED = True
         _kj_threading.Thread(target=_kj_loop, daemon=True).start()
     return bp
+
+
+# === ADD-ONLY PATCH: KSNR_LEVELS_AT_LIMIT_V1 (no code above is edited) ===
+# Premium/Discount, PDH/PDL and round number are judged at the LIMIT price, not at spot.
+import threading as _kl_threading
+
+_KL_LOCAL = _kl_threading.local()
+_KL_ORIG_PD = _check_premium_discount
+_KL_ORIG_PDH = _check_pdh_pdl
+_KL_ORIG_RN = _check_round_number
+_KL_ORIG_BUILD = _KSNR_ORIG_BUILD_LIMIT
+
+
+def _check_premium_discount(sw_low, sw_high, price, side):
+    at = getattr(_KL_LOCAL, "price", None)
+    if at == "probe":
+        return True, "probe", _KL_ORIG_PD(sw_low, sw_high, price, side)[2]
+    return _KL_ORIG_PD(sw_low, sw_high, price if at is None else at, side)
+
+
+def _check_pdh_pdl(mt5_sym, disp_sym, price, side, tol=2.0):
+    at = getattr(_KL_LOCAL, "price", None)
+    if at == "probe":
+        return True, "probe"
+    return _KL_ORIG_PDH(mt5_sym, disp_sym, price if at is None else at, side, tol)
+
+
+def _check_round_number(price, step=10.0, tol=1.50):
+    at = getattr(_KL_LOCAL, "price", None)
+    if at == "probe":
+        return True, "probe"
+    return _KL_ORIG_RN(price if at is None else at, step, tol)
+
+
+def _kl_build_at_limit(sym):
+    """Pass 1 only finds the limit price. Pass 2 scores the three levels at that price."""
+    try:
+        _KL_LOCAL.price = "probe"
+        first = _KL_ORIG_BUILD(sym)
+        if not isinstance(first, dict) or first.get("price") is None:
+            return first            # rejected for a reason these three checks cannot change
+        _KL_LOCAL.price = float(first["price"])
+        return _KL_ORIG_BUILD(sym)
+    finally:
+        _KL_LOCAL.price = None
+
+
+_KSNR_ORIG_BUILD_LIMIT = _kl_build_at_limit
