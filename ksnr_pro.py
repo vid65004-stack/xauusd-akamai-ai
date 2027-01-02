@@ -3469,3 +3469,32 @@ def _kl_build_at_limit(sym):
 
 
 _KSNR_ORIG_BUILD_LIMIT = _kl_build_at_limit
+
+
+# === ADD-ONLY PATCH: KSNR_STRONG_LIMIT_V1 (no code above is edited) ===
+KSNR_LIMIT_MIN_SCORE = 8          # out of 15 (the original builder accepts 6)
+KSNR_REQUIRE_M15_ALIGN = True     # M15 EMA must agree with the H1 direction
+_KS_ORIG_BUILD = _KSNR_ORIG_BUILD_LIMIT
+
+
+def _ks_build_strong(sym):
+    res = _KS_ORIG_BUILD(sym)
+    if not isinstance(res, dict) or res.get("side") not in ("BUY", "SELL"):
+        return res
+    note = str(res.get("note") or "")
+    m = re.search(r"\((\d+)/15\)", note)
+    score = int(m.group(1)) if m else 0
+    aligned = "M15 EMA Aligned" in note
+    if score >= KSNR_LIMIT_MIN_SCORE and (aligned or not KSNR_REQUIRE_M15_ALIGN):
+        return res
+    why = (f"score {score}/15 is below {KSNR_LIMIT_MIN_SCORE}" if score < KSNR_LIMIT_MIN_SCORE
+           else "M15 EMA is against the H1 direction")
+    out = dict(res)
+    out.update(side="WAIT", order_type="WAIT • WEAK LIMIT", price=None, sl=None,
+               tp1=None, tp2=None, tp3=None, rr1="—", rr2="—", rr3="—",
+               valid_until_ts=time.time() + 300, note=f"Strong Limit Only: {why}.",
+               macro_warning="Waiting for a stronger limit setup.")
+    return out
+
+
+_KSNR_ORIG_BUILD_LIMIT = _ks_build_strong
