@@ -1009,7 +1009,7 @@ def scan_symbol(sym_key, broker_sym, sym_cfg):
         sst = state["symbols"][sym_key]
         prev_ca = sst["chart_analyzer"]
         prev_lp = prev_ca.get("limit_price") if prev_ca else None
-        if prev_ca and prev_lp is not None:
+        if prev_ca and prev_lp is not None and prev_lp not in sst["used_limits"]:
             lp = prev_lp
             z_hi = prev_ca.get("zone_high") or (lp + tol)
             z_lo = prev_ca.get("zone_low") or (lp - tol)
@@ -1070,11 +1070,7 @@ def scan_symbol(sym_key, broker_sym, sym_cfg):
             "generated_at": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now_ts)),
             "news_tag": None,
         }
-        allowed_limit = (
-            is_strong_signal_v1(limit_sig, min_score=5, min_atr=0.50)
-            and allow_session_signal_log(limit_sig)
-            and allow_history_signal_v21(limit_sig, history_deque=state["history"])
-        )
+        allowed_limit = can_publish_signal_v3(limit_sig, min_score=STRONG_MIN_SCORE)
         with lock:
             sst["latest"] = limit_sig
             if allowed_limit:
@@ -1143,11 +1139,7 @@ def scan_symbol(sym_key, broker_sym, sym_cfg):
         )
         res.update(lv, lots=lots, risk_pct=risk)
 
-    allowed_res = (
-        is_strong_signal_v1(res, min_score=4, min_atr=0.50)
-        and allow_session_signal_log(res)
-        and allow_history_signal_v21(res, history_deque=state["history"])
-    )
+    allowed_res = can_publish_signal_v3(res, min_score=STRONG_MIN_SCORE)
 
     with lock:
         sst["latest"] = res
@@ -1590,6 +1582,55 @@ def allow_session_signal_log(entry: dict, cooldown_sec: int = 900, max_per_min_a
         return False
     by_sym[sym] = now
     ring.append(now)
+    return True
+
+
+# --- SIGNAL_DEDUP_V3: one gate = strong only + no repeats ---
+# Defined above the main block so it is loaded when the scanner thread starts.
+STRONG_MIN_SCORE = 5            # minimum bull/bear score for an M5 or M1 signal (M5 was 4)
+SIGNAL_COOLDOWN_SEC = 1800      # same symbol + side: no repeat for 30 minutes...
+SIGNAL_NEW_SETUP_GAP = 10.0     # ...unless price has moved at least this far (USD for XAUUSD)
+_SIGNAL_LAST_PUB = {}           # (symbol, side) -> (unix_ts, entry) of the last published signal
+
+
+def can_publish_signal_v3(entry: dict, min_score: int = STRONG_MIN_SCORE) -> bool:
+    if not is_strong_signal_v1(entry, min_score=min_score, min_atr=0.50):
+        return False
+    sym = str(entry.get("symbol") or "XAUUSD").upper().strip()
+    side = str(entry.get("signal") or entry.get("side") or "").upper().strip()
+    if side not in ("BUY", "SELL"):
+        return False
+    raw_px = entry.get("entry") if entry.get("entry") is not None else entry.get("limit_price")
+    try:
+        px = float(raw_px)
+    except (TypeError, ValueError):
+        return False
+    now = time.time()
+
+    # 1. A trade on the same side is still open near this price -> repeat
+    with lock:
+        open_same = [
+            tr for tr in state.get("open_trades", [])
+            if isinstance(tr, dict)
+            and str(tr.get("symbol") or "").upper().strip() == sym
+            and str(tr.get("signal") or "").upper().strip() == side
+        ]
+    for tr in open_same:
+        try:
+            if abs(px - float(tr.get("entry") or 0.0)) < SIGNAL_NEW_SETUP_GAP:
+                return False
+        except (TypeError, ValueError):
+            continue
+
+    # 2. Same side was published recently and price has not moved far -> repeat
+    last = _SIGNAL_LAST_PUB.get((sym, side))
+    if last:
+        last_ts, last_px = last
+        if (now - last_ts) < SIGNAL_COOLDOWN_SEC and abs(px - last_px) < SIGNAL_NEW_SETUP_GAP:
+            return False
+
+    # 3. Passed every check: record it now, so the same setup cannot pass again
+    _SIGNAL_LAST_PUB[(sym, side)] = (now, px)
     return True
 
 
