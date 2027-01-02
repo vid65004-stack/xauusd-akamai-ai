@@ -3189,3 +3189,52 @@ def should_invalidate_lock(lock_side: str, new_side: str, spot: float, sl: float
     if ls == "SELL" and (spot >= sl or spot <= tp1):
         return True
     return False
+
+
+# === ADD-ONLY PATCH: KSNR_LIMIT_ACCURACY_V1 (no code above is edited) ===
+_KSNR_ORIG_GET_CANDLES = _get_chart_candles
+_KSNR_ORIG_BUILD_LIMIT = _build_chart_analyzer_limit
+_KSNR_MAX_SL_USD = 22.0            # XAUUSD: skip limit setups whose stop is wider than this
+_KSNR_TP_R = (1.55, 2.0, 2.5)      # TP1/TP2/TP3 as multiples of the stop distance
+
+
+def _get_chart_candles(mt5_sym, disp_sym, tf_label):
+    """Closed MT5 bars with timestamps, using the broker's own symbol name."""
+    try:
+        sym = mt5_sym
+        if mt5.symbol_info(sym) is None:
+            sym, _ = _resolve_symbol_for_chart(disp_sym, None, None)
+        rates = mt5.copy_rates_from_pos(sym, TF_MAP.get(tf_label.upper(), mt5.TIMEFRAME_M15), 1, 120)
+        if rates is not None and len(rates) >= 35:
+            out = [{k: float(r[k]) for k in ("time", "open", "high", "low", "close", "tick_volume")} for r in rates]
+            tick = mt5.symbol_info_tick(sym)
+            spot = round((float(tick.bid) + float(tick.ask)) / 2.0, 6) if tick and tick.bid and tick.ask else out[-1]["close"]
+            return out, spot, f"Live MT5 {disp_sym}"
+    except Exception as exc:
+        logger.warning("ksnr MT5 candles failed: %s", exc)
+    return _KSNR_ORIG_GET_CANDLES(mt5_sym, disp_sym, tf_label)
+
+
+def _build_chart_analyzer_limit(sym):
+    """Original builder, then consistent targets and a maximum stop width for XAUUSD."""
+    res = _KSNR_ORIG_BUILD_LIMIT(sym)
+    if not isinstance(res, dict) or not res.get("ok") or res.get("side") not in ("BUY", "SELL"):
+        return res
+    if "XAU" not in str(res.get("symbol") or "").upper():
+        return res
+    entry, sl = float(res["price"]), float(res["sl"])
+    risk = abs(entry - sl)
+    out = dict(res)
+    if risk > _KSNR_MAX_SL_USD:
+        out.update(side="WAIT", order_type="WAIT • STOP TOO WIDE", price=None, sl=None,
+                   tp1=None, tp2=None, tp3=None, rr1="—", rr2="—", rr3="—",
+                   valid_until_ts=time.time() + 300,
+                   note=f"Setup skipped: stop ${risk:,.2f} is wider than ${_KSNR_MAX_SL_USD:,.0f}.")
+        return out
+    sign = 1 if res["side"] == "BUY" else -1
+    for i, r in enumerate(_KSNR_TP_R, start=1):
+        out[f"tp{i}"] = round(entry + sign * risk * r, 2)
+        out[f"rr{i}"] = f"1:{r:.2f}"
+    out["macro_warning"] = str(res.get("macro_warning") or "").replace(
+        f"TP2 ${float(res['tp2']):,.2f}", f"TP2 ${out['tp2']:,.2f}")
+    return out
