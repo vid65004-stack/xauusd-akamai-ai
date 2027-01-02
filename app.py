@@ -1587,8 +1587,8 @@ def allow_session_signal_log(entry: dict, cooldown_sec: int = 900, max_per_min_a
 
 # --- SIGNAL_DEDUP_V3: one gate = strong only + no repeats ---
 # Defined above the main block so it is loaded when the scanner thread starts.
-STRONG_MIN_SCORE = 9           # M5 minimum score (signal_engine.evaluate already needs 6)
-LIMIT_MIN_SCORE = 99          # M1 limit hits carry a fixed score of 5, so keep this at 5
+STRONG_MIN_SCORE = 9            # M5 minimum score (signal_engine.evaluate already needs 6)
+LIMIT_MIN_SCORE = 99            # M1 limit hits carry a fixed score of 5, so keep this at 5
 SIGNAL_COOLDOWN_SEC = 1800      # same symbol + side: no repeat for 30 minutes...
 SIGNAL_NEW_SETUP_GAP = 10.0     # ...unless price has moved at least this far (USD for XAUUSD)
 _SIGNAL_LAST_PUB = {}           # (symbol, side) -> (unix_ts, entry) of the last published signal
@@ -1607,6 +1607,8 @@ def can_publish_signal_v3(entry: dict, min_score: int = STRONG_MIN_SCORE) -> boo
     except (TypeError, ValueError):
         return False
     now = time.time()
+    # $10 suits gold; other markets use 0.5% of price (about $235 on BTC at $47,000)
+    gap = SIGNAL_NEW_SETUP_GAP if "XAU" in sym else px * 0.005
 
     # 1. A trade on the same side is still open near this price -> repeat
     with lock:
@@ -1618,7 +1620,7 @@ def can_publish_signal_v3(entry: dict, min_score: int = STRONG_MIN_SCORE) -> boo
         ]
     for tr in open_same:
         try:
-            if abs(px - float(tr.get("entry") or 0.0)) < SIGNAL_NEW_SETUP_GAP:
+            if abs(px - float(tr.get("entry") or 0.0)) < gap:
                 return False
         except (TypeError, ValueError):
             continue
@@ -1627,7 +1629,7 @@ def can_publish_signal_v3(entry: dict, min_score: int = STRONG_MIN_SCORE) -> boo
     last = _SIGNAL_LAST_PUB.get((sym, side))
     if last:
         last_ts, last_px = last
-        if (now - last_ts) < SIGNAL_COOLDOWN_SEC and abs(px - last_px) < SIGNAL_NEW_SETUP_GAP:
+        if (now - last_ts) < SIGNAL_COOLDOWN_SEC and abs(px - last_px) < gap:
             return False
 
     # 3. Passed every check: record it now, so the same setup cannot pass again

@@ -3498,3 +3498,20 @@ def _ks_build_strong(sym):
 
 
 _KSNR_ORIG_BUILD_LIMIT = _ks_build_strong
+
+
+# === ADD-ONLY PATCH: KSNR_BTC_LEVELS_V1 (no code above is edited) ===
+_KB_ORIG_RN = _check_round_number
+_KB_ORIG_PDH = _check_pdh_pdl
+
+
+def _check_round_number(price, step=10.0, tol=1.50):
+    if price >= 10000:              # BTC scale: $500 levels, within $50
+        step, tol = 500.0, 50.0
+    return _KB_ORIG_RN(price, step, tol)
+
+
+def _check_pdh_pdl(mt5_sym, disp_sym, price, side, tol=2.0):
+    if "BTC" in str(disp_sym).upper():
+        tol = price * 0.001         # 0.1% of price
+    return _KB_ORIG_PDH(mt5_sym, disp_sym, price, side, tol)
