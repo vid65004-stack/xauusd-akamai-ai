@@ -1587,8 +1587,8 @@ def allow_session_signal_log(entry: dict, cooldown_sec: int = 900, max_per_min_a
 
 # --- SIGNAL_DEDUP_V3: one gate = strong only + no repeats ---
 # Defined above the main block so it is loaded when the scanner thread starts.
-STRONG_MIN_SCORE = 8            # M5 minimum score (signal_engine.evaluate already needs 6)
-LIMIT_MIN_SCORE = 5             # M1 limit hits carry a fixed score of 5, so keep this at 5
+STRONG_MIN_SCORE = 9           # M5 minimum score (signal_engine.evaluate already needs 6)
+LIMIT_MIN_SCORE = 99          # M1 limit hits carry a fixed score of 5, so keep this at 5
 SIGNAL_COOLDOWN_SEC = 1800      # same symbol + side: no repeat for 30 minutes...
 SIGNAL_NEW_SETUP_GAP = 10.0     # ...unless price has moved at least this far (USD for XAUUSD)
 _SIGNAL_LAST_PUB = {}           # (symbol, side) -> (unix_ts, entry) of the last published signal
