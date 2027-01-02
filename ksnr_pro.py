@@ -3238,3 +3238,186 @@ def _build_chart_analyzer_limit(sym):
     out["macro_warning"] = str(res.get("macro_warning") or "").replace(
         f"TP2 ${float(res['tp2']):,.2f}", f"TP2 ${out['tp2']:,.2f}")
     return out
+
+
+# === ADD-ONLY PATCH: KSNR_LIMIT_JOURNAL_V1 + real PDH/PDL (no code above is edited) ===
+import threading as _kj_threading
+
+_KJ_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ksnr_limit_log.json")
+_KJ_LOCK = _kj_threading.RLock()
+_KJ_STARTED = False
+_KJ_ORIG_PDH = _check_pdh_pdl
+_KJ_ORIG_BUILD = _build_chart_analyzer_limit
+_KJ_ORIG_BLUEPRINT = create_ksnr_blueprint
+
+
+def _check_pdh_pdl(mt5_sym, disp_sym, price, side, tol=2.0):
+    """High/low of the previous completed trading day (broker server day)."""
+    try:
+        sym = mt5_sym
+        if mt5.symbol_info(sym) is None:
+            sym, _ = _resolve_symbol_for_chart(disp_sym, None, None)
+        rates = mt5.copy_rates_from_pos(sym, mt5.TIMEFRAME_D1, 1, 5)
+        if rates is not None:
+            days = [r for r in rates
+                    if datetime.datetime.fromtimestamp(float(r["time"]), datetime.timezone.utc).weekday() < 5]
+            if days:
+                pdh, pdl = float(days[-1]["high"]), float(days[-1]["low"])
+                if side == "SELL" and abs(price - pdh) <= tol:
+                    return True, f"Near PDH Liquidity (${pdh:,.2f})"
+                if side == "BUY" and abs(price - pdl) <= tol:
+                    return True, f"Near PDL Liquidity (${pdl:,.2f})"
+                return False, ""
+    except Exception as exc:
+        logger.warning("ksnr PDH/PDL failed: %s", exc)
+    return _KJ_ORIG_PDH(mt5_sym, disp_sym, price, side, tol)
+
+
+def _kj_load():
+    if not os.path.exists(_KJ_FILE):
+        return []
+    with open(_KJ_FILE, "r", encoding="utf-8") as f:
+        return json.load(f)          # a damaged file raises, so it is never overwritten
+
+
+def _kj_save(rows):
+    with open(_KJ_FILE + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(rows, f, ensure_ascii=False, indent=1)
+    os.replace(_KJ_FILE + ".tmp", _KJ_FILE)
+
+
+def _kj_record(res):
+    if not (isinstance(res, dict) and res.get("ok") and res.get("side") in ("BUY", "SELL")):
+        return
+    if not str(res.get("source") or "").startswith("Live MT5") or res.get("price") is None:
+        return
+    sym, _ = _resolve_symbol_for_chart(res["symbol"], None, None)
+    tick = mt5.symbol_info_tick(sym)
+    if tick is None:
+        return
+    entry = float(res["price"])
+    note = str(res.get("note") or "")
+    score = re.search(r"\((\d+)/15\)", note)
+    why = re.search(r"to it\. \((.*)\)\.", note)
+    with _KJ_LOCK:
+        rows = _kj_load()
+        for r in rows:
+            if (r["status"] in ("PENDING", "FILLED") and r["symbol"] == res["symbol"]
+                    and r["side"] == res["side"] and abs(r["entry"] - entry) < abs(entry - float(res["sl"])) * 0.5):
+                return              # same setup is still running
+        rows.append({
+            "symbol": res["symbol"], "broker_symbol": sym, "side": res["side"], "entry": entry,
+            "sl": float(res["sl"]), "tp1": float(res["tp1"]), "tp2": float(res["tp2"]),
+            "score": int(score.group(1)) if score else None,
+            "conditions": why.group(1).split(" • ") if why else [],
+            "created": int(tick.time),      # broker server time, same clock as MT5 bars
+            "status": "PENDING", "filled": None, "closed": None, "r": None,
+        })
+        _kj_save(rows)
+
+
+def _kj_evaluate(row, bars, point):
+    """Replay closed M1 bars. If one bar touches both SL and TP, it counts as SL."""
+    buy = row["side"] == "BUY"
+    status, filled = "PENDING", None
+    for b in bars:
+        t = int(b["time"])
+        if t <= row["created"]:
+            continue
+        spread = float(b["spread"]) * point
+        high, low = float(b["high"]), float(b["low"])
+        just_filled = False
+        if status == "PENDING":
+            if t - row["created"] > 7200:
+                return {"status": "EXPIRED", "closed": t}
+            if (low + spread <= row["entry"]) if buy else (high >= row["entry"]):
+                status, filled, just_filled = "FILLED", t, True
+            elif (high >= row["tp2"]) if buy else (low + spread <= row["tp2"]):
+                return {"status": "CANCELLED", "closed": t}
+            else:
+                continue
+        if (low <= row["sl"]) if buy else (high + spread >= row["sl"]):
+            return {"status": "LOSS", "filled": filled, "closed": t, "r": -1.0}
+        if not just_filled and ((high >= row["tp1"]) if buy else (low + spread <= row["tp1"])):
+            rr = abs(row["tp1"] - row["entry"]) / abs(row["entry"] - row["sl"])
+            return {"status": "WIN", "filled": filled, "closed": t, "r": round(rr, 2)}
+    return {"status": status, "filled": filled}
+
+
+def _kj_update_once():
+    with _KJ_LOCK:
+        rows = _kj_load()
+        changed = False
+        for row in rows:
+            if row["status"] not in ("PENDING", "FILLED"):
+                continue
+            bars = mt5.copy_rates_from_pos(row["broker_symbol"], mt5.TIMEFRAME_M1, 1, 5000)
+            info = mt5.symbol_info(row["broker_symbol"])
+            if bars is None or len(bars) == 0 or info is None:
+                continue
+            if int(bars[0]["time"]) > row["created"] + 60:
+                new = {"status": "NO_DATA"}     # app was off too long to replay honestly
+            else:
+                new = _kj_evaluate(row, bars, info.point)
+            if any(row.get(k) != v for k, v in new.items()):
+                row.update(new)
+                changed = True
+        if changed:
+            _kj_save(rows)
+
+
+def _kj_group(rows):
+    wins = sum(r["status"] == "WIN" for r in rows)
+    losses = sum(r["status"] == "LOSS" for r in rows)
+    return {"wins": wins, "losses": losses,
+            "win_rate_pct": round(100.0 * wins / (wins + losses), 1) if wins + losses else None,
+            "total_r": round(sum(r["r"] or 0.0 for r in rows), 2)}
+
+
+def _kj_stats():
+    with _KJ_LOCK:
+        rows = _kj_load()
+    by_score, by_cond = {}, {}
+    for r in rows:
+        by_score.setdefault(str(r["score"]), []).append(r)
+        for c in {re.sub(r"\s*\(.*?\)|\s+\$?[\d.,]+x?(?=\s|$)", "", c).strip() for c in r["conditions"]}:
+            by_cond.setdefault(c, []).append(r)
+    statuses = {}
+    for r in rows:
+        statuses[r["status"]] = statuses.get(r["status"], 0) + 1
+    return {"signals": len(rows), "statuses": statuses, "overall": _kj_group(rows),
+            "by_score": {k: _kj_group(v) for k, v in by_score.items()},
+            "by_condition": {k: _kj_group(v) for k, v in by_cond.items()},
+            "latest": rows[-20:]}
+
+
+def _build_chart_analyzer_limit(sym):
+    res = _KJ_ORIG_BUILD(sym)
+    try:
+        _kj_record(res)
+    except Exception as exc:
+        logger.warning("ksnr journal record failed: %s", exc)
+    return res
+
+
+def _kj_loop():
+    while True:
+        time.sleep(60)
+        try:
+            _kj_update_once()
+        except Exception as exc:
+            logger.warning("ksnr journal update failed: %s", exc)
+
+
+def create_ksnr_blueprint(state, lock, broker_symbols=None):
+    global _KJ_STARTED
+    bp = _KJ_ORIG_BLUEPRINT(state, lock, broker_symbols)
+
+    @bp.route("/api/ksnr_limit_stats")
+    def api_ksnr_limit_stats():
+        return jsonify(_kj_stats())
+
+    if not _KJ_STARTED:
+        _KJ_STARTED = True
+        _kj_threading.Thread(target=_kj_loop, daemon=True).start()
+    return bp
